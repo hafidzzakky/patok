@@ -40,6 +40,11 @@
   --brand-primary-content: oklch(98.5% 0.005 205);
   --brand-sand: oklch(88% 0.04 190);
 }
+[data-brand='jade'] {
+  --brand-primary: #3b8b72;
+  --brand-primary-content: oklch(98.5% 0.005 165);
+  --brand-sand: oklch(88% 0.04 150);
+}
 [data-brand='graphite'] {
   --brand-primary: oklch(28% 0.005 260);
   --brand-primary-content: oklch(98.5% 0 0);
