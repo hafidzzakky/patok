@@ -13,6 +13,12 @@ import { EnvDetail } from './pages/EnvDetail'
 import { Login } from './pages/Login'
 import './index.css'
 
+// The load entrance (.enter, keyframes "rise") plays once per element: when it finishes the class
+// is removed, so hiding and showing an element again (a filter, a search) does not replay it.
+document.addEventListener('animationend', (e) => {
+  if (e.animationName === 'rise' && e.target instanceof HTMLElement) e.target.classList.remove('enter')
+})
+
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: { staleTime: 10_000 },

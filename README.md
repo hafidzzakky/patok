@@ -40,7 +40,7 @@ Identitas yang dipakai adalah **username GitLab**: login dashboard memakai GitLa
 |---|---|
 | ![](docs/screenshots/dashboard-dark.png) | ![](docs/screenshots/detail.png) |
 | **Claim** | **Admin** |
-| ![](docs/screenshots/claim-dialog.png) | ![](docs/screenshots/admin-dark.png) |
+| ![](docs/screenshots/claim-dialog.png) | ![](docs/screenshots/admin.png) |
 
 </details>
 

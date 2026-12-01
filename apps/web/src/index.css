@@ -110,6 +110,18 @@
   }
 }
 
+/* ---------------------------------------------------------------- fields */
+/* Focus on fields: a soft ring in the primary color instead of daisyUI's heavy dark outline. */
+.input:focus,
+.input:focus-within,
+.select:focus,
+.select:focus-within,
+.textarea:focus {
+  outline: none;
+  border-color: color-mix(in oklch, var(--color-primary) 55%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in oklch, var(--color-primary) 18%, transparent);
+}
+
 /* ---------------------------------------------------------------- surfaces */
 /* Every raised panel (cards, info panel, tables, dialog, menus) shares one surface:
    a faint top-to-bottom sheen, a hairline border, a 1px inner highlight and a soft

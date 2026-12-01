@@ -1,4 +1,4 @@
-import { useMemo, useState, type CSSProperties } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useEnvironments, useGroups } from '../api/queries'
 import type { Me } from '../api/types'
@@ -20,6 +20,13 @@ export function Dashboard({ me }: { me: Me }) {
 
   const groups = useGroups()
   const envs = useEnvironments()
+
+  // Cards rise in only the first time they are shown; switching tabs or searching brings them
+  // back without replaying the entrance.
+  const entered = useRef(new Set<string>())
+  useEffect(() => {
+    envs.data?.forEach((e) => entered.current.add(e.name))
+  })
 
   const counts = useMemo(() => {
     const active = (envs.data ?? []).filter((e) => e.active)
@@ -164,7 +171,11 @@ export function Dashboard({ me }: { me: Me }) {
             </h2>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
               {list.map((e, i) => (
-                <div key={e.name} className="enter min-w-0" style={{ '--i': 3 + i } as CSSProperties}>
+                <div
+                  key={e.name}
+                  className={`min-w-0 ${entered.current.has(e.name) ? '' : 'enter'}`}
+                  style={{ '--i': 3 + i } as CSSProperties}
+                >
                   <EnvCard env={e} me={me.user} now={now} onClaim={setClaiming} />
                 </div>
               ))}

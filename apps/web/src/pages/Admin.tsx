@@ -1,130 +1,370 @@
-import { useState, type FormEvent } from 'react'
+import { useMemo, useState, type CSSProperties, type FormEvent } from 'react'
+import { Link } from 'react-router-dom'
 import { useCreateEnvironment, useEnvironments, useGroups, useUpdateEnvironment, useUpsertGroup } from '../api/queries'
-import { PlusIcon, ServerIcon } from '../components/icons'
+import type { Environment, Group } from '../api/types'
+import { Avatar } from '../components/Avatar'
+import { PlusIcon, SearchIcon, ServerIcon, UsersIcon } from '../components/icons'
+import { Modal } from '../components/Modal'
+import { useToast } from '../components/Toast'
+import { Truncate } from '../components/Truncate'
+import { useCountTo } from '../lib/motion'
+import { clock, useNow } from '../lib/time'
+
+type GroupDraft = { slug: string; name: string; isNew: boolean } | null
 
 export function Admin() {
   const groups = useGroups()
   const envs = useEnvironments(undefined, true)
-  const update = useUpdateEnvironment()
+  const [query, setQuery] = useState('')
+  const [addEnvFor, setAddEnvFor] = useState<string | null>(null)
+  const [groupDraft, setGroupDraft] = useState<GroupDraft>(null)
+
+  const all = envs.data ?? []
+  const counts = {
+    total: all.length,
+    active: all.filter((e) => e.active).length,
+    inactive: all.filter((e) => !e.active).length,
+    groups: groups.data?.length ?? 0,
+  }
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    if (!q) return all
+    return all.filter(
+      (e) => e.name.includes(q) || e.namespace.toLowerCase().includes(q) || e.url.toLowerCase().includes(q),
+    )
+  }, [all, query])
+
+  if (envs.isPending || groups.isPending) {
+    return (
+      <div className="space-y-6">
+        <div className="skeleton h-24 rounded-box" />
+        <div className="skeleton h-96 rounded-box" />
+      </div>
+    )
+  }
 
   return (
     <div className="space-y-8">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight sm:text-[28px]">Admin</h1>
-        <p className="mt-1 text-base-content/60">Kelola environment, group, dan notifikasi Teams. Tidak perlu deploy ulang.</p>
+      <div className="enter flex flex-wrap items-end justify-between gap-4">
+        <div className="min-w-0">
+          <h1 className="text-2xl font-semibold tracking-tight sm:text-[28px]">Admin</h1>
+          <p className="mt-1 text-base-content/60">Kelola environment, group, dan notifikasi Teams. Perubahan langsung berlaku.</p>
+        </div>
+        <div className="flex gap-2">
+          <button
+            className="btn h-11 border-base-300 bg-base-100 hover:border-base-content/30 hover:bg-base-200"
+            onClick={() => setGroupDraft({ slug: '', name: '', isNew: true })}
+          >
+            <UsersIcon width={16} height={16} className="btn-nudge" />
+            Tambah group
+          </button>
+          <button className="btn btn-primary h-11" onClick={() => setAddEnvFor(groups.data?.[0]?.slug ?? '')}>
+            <PlusIcon width={16} height={16} className="btn-nudge" />
+            Tambah environment
+          </button>
+        </div>
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-2">
-        <NewEnvironmentForm groups={groups.data?.map((g) => ({ slug: g.slug, name: g.name })) ?? []} />
-        <GroupForm />
+      <dl className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {[
+          { label: 'Environment', value: counts.total, hint: 'terdaftar' },
+          { label: 'Aktif', value: counts.active, hint: 'bisa di-claim', dot: 'bg-success' },
+          { label: 'Nonaktif', value: counts.inactive, hint: 'disembunyikan dari dashboard', dot: 'bg-base-content/30' },
+          { label: 'Group', value: counts.groups, hint: 'project / tim' },
+        ].map((t, i) => (
+          <Stat key={t.label} {...t} index={1 + i * 0.5} />
+        ))}
+      </dl>
+
+      <div className="enter flex flex-wrap items-center justify-between gap-3" style={{ '--i': 3 } as CSSProperties}>
+        <h2 className="text-lg font-semibold">Environment per group</h2>
+        <label className="input input-sm h-9 w-full bg-base-100/80 backdrop-blur sm:w-72">
+          <SearchIcon width={16} height={16} className="opacity-50" />
+          <input type="search" placeholder="Cari nama, namespace, atau URL" value={query} onChange={(e) => setQuery(e.target.value)} />
+        </label>
       </div>
 
-      <section className="space-y-3">
-        <h2 className="flex items-center gap-2 text-lg font-semibold">
-          <ServerIcon /> Semua environment
-        </h2>
-        {update.error && (
-          <div role="alert" className="alert alert-error alert-soft">
-            {update.error.message}
-          </div>
-        )}
-        <div className="overflow-x-auto surface">
-          <table className="table">
-            <thead>
-              <tr>
-                <th>Nama</th>
-                <th>Group</th>
-                <th>Namespace</th>
-                <th className="min-w-64">URL</th>
-                <th>Aktif</th>
-              </tr>
-            </thead>
-            <tbody>
-              {envs.data?.map((e) => (
-                <tr key={e.name} className={e.active ? '' : 'opacity-50'}>
-                  <td className="max-w-48 truncate font-mono text-sm font-medium" title={e.name}>{e.name}</td>
-                  <td>
-                    <span className="text-base-content/80">{e.groupName}</span>
-                  </td>
-                  <td className="max-w-48 truncate font-mono text-xs" title={e.namespace}>{e.namespace}</td>
-                  <td>
-                    <InlineEdit
-                      value={e.url}
-                      placeholder="belum diisi — klik untuk menambah URL"
-                      onSave={(url) => update.mutate({ name: e.name, url })}
-                    />
-                  </td>
-                  <td>
-                    <input
-                      type="checkbox"
-                      className="toggle toggle-success toggle-sm"
-                      checked={e.active}
-                      disabled={update.isPending}
-                      onChange={() => update.mutate({ name: e.name, active: !e.active })}
-                      aria-label={`${e.active ? 'Nonaktifkan' : 'Aktifkan'} ${e.name}`}
-                    />
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
+      <div className="space-y-6">
+        {groups.data?.map((g, i) => (
+          <GroupPanel
+            key={g.slug}
+            group={g}
+            envs={filtered.filter((e) => e.group === g.slug)}
+            total={all.filter((e) => e.group === g.slug).length}
+            filtering={!!query.trim()}
+            index={4 + i}
+            onAddEnv={() => setAddEnvFor(g.slug)}
+            onEdit={() => setGroupDraft({ slug: g.slug, name: g.name, isNew: false })}
+          />
+        ))}
+      </div>
 
-      <section className="space-y-3">
-        <h2 className="text-lg font-semibold">Group & notifikasi Teams</h2>
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {groups.data?.map((g) => (
-            <div key={g.slug} className="flex items-center justify-between gap-3 surface p-4">
-              <div className="min-w-0">
-                <p className="truncate font-semibold" title={g.name}>{g.name}</p>
-                <p className="truncate font-mono text-xs text-base-content/50">{g.slug}</p>
-              </div>
-              {g.hasWebhook ? (
-                <span className="flex shrink-0 items-center gap-1.5 text-[13px] text-success"><span className="size-2 rounded-full bg-success" />Webhook sendiri</span>
-              ) : (
-                <span className="shrink-0 text-[13px] text-base-content/50">Webhook default</span>
-              )}
-            </div>
-          ))}
-        </div>
-      </section>
+      <AddEnvironmentModal
+        groupSlug={addEnvFor}
+        groups={groups.data ?? []}
+        onClose={() => setAddEnvFor(null)}
+      />
+      <GroupModal draft={groupDraft} onClose={() => setGroupDraft(null)} />
     </div>
   )
 }
 
-function NewEnvironmentForm({ groups }: { groups: { slug: string; name: string }[] }) {
+function Stat({ label, value, hint, dot, index }: { label: string; value: number; hint: string; dot?: string; index: number }) {
+  const shown = useCountTo(value)
+  return (
+    <div className="enter surface min-w-0 px-4 py-3.5" style={{ '--i': index } as CSSProperties}>
+      <dt className="flex items-center gap-1.5 text-[13px] text-base-content/55">
+        {dot && <span className={`size-2 rounded-full ${dot}`} aria-hidden />}
+        {label}
+      </dt>
+      <dd className="tabular mt-0.5 text-xl font-semibold">{shown}</dd>
+      <dd className="truncate text-xs text-base-content/50">{hint}</dd>
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------- group panel
+
+function GroupPanel({
+  group,
+  envs,
+  total,
+  filtering,
+  index,
+  onAddEnv,
+  onEdit,
+}: {
+  group: Group
+  envs: Environment[]
+  total: number
+  filtering: boolean
+  index: number
+  onAddEnv: () => void
+  onEdit: () => void
+}) {
+  // Hidden rather than unmounted while a search excludes it, so clearing the search does not
+  // replay the panel's entrance.
+  return (
+    <section
+      aria-labelledby={`g-${group.slug}`}
+      hidden={filtering && envs.length === 0}
+      className="enter surface overflow-hidden"
+      style={{ '--i': index } as CSSProperties}
+    >
+      <header className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-base-content/8 px-5 py-4">
+        <div className="min-w-0">
+          <h3 id={`g-${group.slug}`} className="flex min-w-0 items-baseline gap-2 text-base font-semibold">
+            <Truncate text={group.name} />
+            <span className="shrink-0 font-mono text-xs font-normal text-base-content/45">{group.slug}</span>
+          </h3>
+          <p className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-base-content/55">
+            <span className="tabular">{total} environment</span>
+            <span className="flex items-center gap-1.5">
+              <span className={`size-1.5 rounded-full ${group.hasWebhook ? 'bg-success' : 'bg-base-content/30'}`} aria-hidden />
+              {group.hasWebhook ? 'Webhook Teams sendiri' : 'Webhook Teams default'}
+            </span>
+          </p>
+        </div>
+        <div className="ml-auto flex gap-2">
+          <button className="btn btn-sm h-9 border-base-300 bg-base-100 font-normal hover:border-base-content/30 hover:bg-base-200" onClick={onEdit}>
+            Edit group
+          </button>
+          <button className="btn btn-sm h-9 border-base-300 bg-base-100 font-normal hover:border-base-content/30 hover:bg-base-200" onClick={onAddEnv}>
+            <PlusIcon width={14} height={14} /> Env
+          </button>
+        </div>
+      </header>
+
+      {envs.length === 0 ? (
+        <p className="px-5 py-8 text-center text-sm text-base-content/55">Belum ada environment di group ini.</p>
+      ) : (
+        <ul className="divide-y divide-base-content/8">
+          <li className="hidden grid-cols-[minmax(0,1.2fr)_minmax(0,1.6fr)_minmax(0,1fr)_auto] gap-4 px-5 py-2 text-xs font-medium text-base-content/50 md:grid">
+            <span>Environment</span>
+            <span>URL aplikasi</span>
+            <span>Saat ini</span>
+            <span className="w-16 text-right">Aktif</span>
+          </li>
+          {envs.map((e) => (
+            <EnvRow key={e.name} env={e} />
+          ))}
+        </ul>
+      )}
+    </section>
+  )
+}
+
+function EnvRow({ env }: { env: Environment }) {
+  const update = useUpdateEnvironment()
+  const toast = useToast()
+  const now = useNow()
+
+  function toggleActive() {
+    const next = !env.active
+    if (!next && env.claim && !confirm(`${env.name} sedang dipakai @${env.claim.username}. Tetap nonaktifkan? Claim-nya tidak dilepas.`)) return
+    update.mutate(
+      { name: env.name, active: next },
+      { onSuccess: () => toast(`${env.name} ${next ? 'diaktifkan' : 'dinonaktifkan'}`, next ? 'success' : 'info') },
+    )
+  }
+
+  return (
+    <li
+      className={`grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 px-5 py-3 transition-colors hover:bg-base-content/[0.025] md:grid-cols-[minmax(0,1.2fr)_minmax(0,1.6fr)_minmax(0,1fr)_auto] ${
+        env.active ? '' : 'opacity-60'
+      }`}
+    >
+      <div className="min-w-0">
+        <Link to={`/env/${env.name}`} className="block truncate font-medium hover:underline" title={env.name}>
+          {env.name}
+        </Link>
+        <Truncate text={`ns/${env.namespace}`} className="font-mono text-xs text-base-content/50" />
+        <p className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-base-content/55 md:hidden">
+          <span
+            className={`size-1.5 shrink-0 rounded-full ${env.claim ? 'bg-error' : env.active ? 'bg-success' : 'bg-base-content/30'}`}
+            aria-hidden
+          />
+          <span className="truncate">
+            {env.claim
+              ? `@${env.claim.username} · ${env.claim.expiresAt ? `s/d ${clock(env.claim.expiresAt)}` : 'tanpa batas'}`
+              : env.active
+                ? 'Kosong'
+                : 'Nonaktif'}
+          </span>
+        </p>
+      </div>
+
+      <div className="order-last col-span-2 min-w-0 md:order-none md:col-span-1">
+        <UrlField env={env} />
+      </div>
+
+      <div className="hidden min-w-0 md:block">
+        {env.claim ? (
+          <div className="flex min-w-0 items-center gap-2">
+            <Avatar username={env.claim.username} size="sm" />
+            <div className="min-w-0">
+              <Truncate text={`@${env.claim.username}`} className="text-sm" />
+              <p className="truncate text-xs text-base-content/50">
+                {env.claim.expiresAt ? `s/d ${clock(env.claim.expiresAt)}` : 'tanpa batas'}
+                {env.claim.expiresAt && new Date(env.claim.expiresAt).getTime() < now ? ' (habis)' : ''}
+              </p>
+            </div>
+          </div>
+        ) : (
+          <span className="flex items-center gap-1.5 text-sm text-base-content/55">
+            <span className={`size-2 rounded-full ${env.active ? 'bg-success' : 'bg-base-content/30'}`} aria-hidden />
+            {env.active ? 'Kosong' : 'Nonaktif'}
+          </span>
+        )}
+      </div>
+
+      <div className="flex w-16 justify-end">
+        <input
+          type="checkbox"
+          className="toggle toggle-success toggle-sm"
+          checked={env.active}
+          disabled={update.isPending}
+          onChange={toggleActive}
+          aria-label={`${env.active ? 'Nonaktifkan' : 'Aktifkan'} ${env.name}`}
+        />
+      </div>
+      {update.error && <p className="col-span-full text-sm text-error">{update.error.message}</p>}
+    </li>
+  )
+}
+
+/** The env's app URL, edited in place: Enter or leaving the field saves, Esc cancels. */
+function UrlField({ env }: { env: Environment }) {
+  const update = useUpdateEnvironment()
+  const toast = useToast()
+  const [draft, setDraft] = useState(env.url)
+  const [editing, setEditing] = useState(false)
+
+  function save() {
+    setEditing(false)
+    const v = draft.trim()
+    if (v === env.url) return
+    update.mutate(
+      { name: env.name, url: v },
+      {
+        onSuccess: () => toast(v ? `URL ${env.name} disimpan` : `URL ${env.name} dihapus`),
+        onError: () => setDraft(env.url),
+      },
+    )
+  }
+
+  return (
+    <div className="relative min-w-0">
+      <input
+        className={`input input-sm h-9 w-full truncate border-transparent bg-transparent px-2.5 transition-colors hover:border-base-content/15 focus:border-base-content/25 focus:bg-base-100 ${
+          draft ? '' : 'text-base-content/45'
+        }`}
+        value={draft}
+        placeholder="Tambah URL…"
+        title={draft || 'Klik untuk menambah URL aplikasi'}
+        onFocus={() => setEditing(true)}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={save}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
+          if (e.key === 'Escape') {
+            setDraft(env.url)
+            setEditing(false)
+            ;(e.target as HTMLInputElement).blur()
+          }
+        }}
+        aria-label={`URL aplikasi ${env.name}`}
+      />
+      {update.isPending && !editing && <span className="loading loading-spinner loading-xs absolute top-2.5 right-2.5" />}
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------- dialogs
+
+function AddEnvironmentModal({ groupSlug, groups, onClose }: { groupSlug: string | null; groups: Group[]; onClose: () => void }) {
   const create = useCreateEnvironment()
+  const toast = useToast()
   const [name, setName] = useState('')
   const [group, setGroup] = useState('')
   const [namespace, setNamespace] = useState('')
   const [url, setUrl] = useState('')
+  const open = groupSlug !== null
+
+  const [lastOpen, setLastOpen] = useState(false)
+  if (open !== lastOpen) {
+    setLastOpen(open)
+    if (open) {
+      setName('')
+      setGroup(groupSlug || groups[0]?.slug || '')
+      setNamespace('')
+      setUrl('')
+      create.reset()
+    }
+  }
 
   function submit(e: FormEvent) {
     e.preventDefault()
     create.mutate(
-      { name, group: group || groups[0]?.slug, namespace: namespace || undefined, url: url || undefined },
+      { name, group, namespace: namespace || undefined, url: url || undefined },
       {
-        onSuccess: () => {
-          setName('')
-          setNamespace('')
-          setUrl('')
+        onSuccess: (env) => {
+          toast(`${env.name} ditambahkan ke ${env.groupName}`)
+          onClose()
         },
       },
     )
   }
 
   return (
-    <form className="surface card" onSubmit={submit}>
-      <div className="card-body">
-        <h2 className="card-title text-base">Tambah environment</h2>
-        <div className="grid gap-x-4 sm:grid-cols-2">
-          <fieldset className="fieldset">
-            <legend className="fieldset-legend">Nama</legend>
-            <input className="input w-full font-mono" required value={name} onChange={(e) => setName(e.target.value)} placeholder="dev-006" pattern="[a-z0-9][a-z0-9-]*" />
-          </fieldset>
-          <fieldset className="fieldset">
-            <legend className="fieldset-legend">Group</legend>
+    <Modal open={open} onClose={onClose} title="Tambah environment" description="Langsung muncul di dashboard dan bisa dipakai pipeline.">
+      <form onSubmit={submit} className="space-y-4">
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Nama" hint="Huruf kecil, angka, dan '-'">
+            <input className="input w-full font-mono" required value={name} onChange={(e) => setName(e.target.value)} placeholder="dev-006" pattern="[a-z0-9][a-z0-9\-]*" autoFocus />
+          </Field>
+          <Field label="Group">
             <select className="select w-full" value={group} onChange={(e) => setGroup(e.target.value)}>
               {groups.map((g) => (
                 <option key={g.slug} value={g.slug}>
@@ -132,34 +372,51 @@ function NewEnvironmentForm({ groups }: { groups: { slug: string; name: string }
                 </option>
               ))}
             </select>
-          </fieldset>
-          <fieldset className="fieldset">
-            <legend className="fieldset-legend">Namespace Kubernetes</legend>
-            <input className="input w-full font-mono" value={namespace} onChange={(e) => setNamespace(e.target.value)} placeholder="sama dengan nama" />
-          </fieldset>
-          <fieldset className="fieldset">
-            <legend className="fieldset-legend">URL app</legend>
-            <input className="input w-full" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://…" />
-          </fieldset>
+          </Field>
         </div>
-        {create.error && <div role="alert" className="alert alert-error alert-soft text-sm">{create.error.message}</div>}
-        {create.isSuccess && <div role="status" className="alert alert-success alert-soft text-sm">Environment ditambahkan.</div>}
-        <div className="card-actions justify-end">
-          <button className="btn btn-primary" disabled={create.isPending}>
-            {create.isPending ? <span className="loading loading-spinner loading-sm" /> : <PlusIcon width={16} height={16} />}
+        <Field label="Namespace Kubernetes" hint="Kosongkan kalau sama dengan nama">
+          <input className="input w-full font-mono" value={namespace} onChange={(e) => setNamespace(e.target.value)} placeholder={name || 'dev-006'} />
+        </Field>
+        <Field label="URL aplikasi" hint="Opsional">
+          <input className="input w-full" type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://…" />
+        </Field>
+        {create.error && (
+          <div role="alert" className="alert alert-error alert-soft text-sm">
+            {create.error.message}
+          </div>
+        )}
+        <div className="modal-action">
+          <button type="button" className="btn btn-ghost h-11" onClick={onClose}>
+            Batal
+          </button>
+          <button className="btn btn-primary h-11 px-6" disabled={create.isPending}>
+            {create.isPending ? <span className="loading loading-spinner loading-sm" /> : <ServerIcon width={16} height={16} />}
             Tambah
           </button>
         </div>
-      </div>
-    </form>
+      </form>
+    </Modal>
   )
 }
 
-function GroupForm() {
+function GroupModal({ draft, onClose }: { draft: GroupDraft; onClose: () => void }) {
   const upsert = useUpsertGroup()
+  const toast = useToast()
   const [slug, setSlug] = useState('')
   const [name, setName] = useState('')
   const [webhook, setWebhook] = useState('')
+  const open = draft !== null
+
+  const [lastOpen, setLastOpen] = useState(false)
+  if (open !== lastOpen) {
+    setLastOpen(open)
+    if (draft) {
+      setSlug(draft.slug)
+      setName(draft.name)
+      setWebhook('')
+      upsert.reset()
+    }
+  }
 
   function submit(e: FormEvent) {
     e.preventDefault()
@@ -167,56 +424,68 @@ function GroupForm() {
       { slug, name, teamsWebhookUrl: webhook || undefined },
       {
         onSuccess: () => {
-          setSlug('')
-          setName('')
-          setWebhook('')
+          toast(draft?.isNew ? `Group ${name} dibuat` : `Group ${name} disimpan`)
+          onClose()
         },
       },
     )
   }
 
   return (
-    <form className="surface card" onSubmit={submit}>
-      <div className="card-body">
-        <h2 className="card-title text-base">Tambah / ubah group</h2>
-        <p className="text-sm text-base-content/60">Isi slug yang sudah ada untuk mengganti nama atau webhook Teams-nya.</p>
-        <div className="grid gap-x-4 sm:grid-cols-2">
-          <fieldset className="fieldset">
-            <legend className="fieldset-legend">Slug</legend>
-            <input className="input w-full font-mono" required value={slug} onChange={(e) => setSlug(e.target.value)} placeholder="athena" pattern="[a-z0-9][a-z0-9-]*" />
-          </fieldset>
-          <fieldset className="fieldset">
-            <legend className="fieldset-legend">Nama</legend>
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={draft?.isNew ? 'Tambah group' : `Edit ${draft?.name ?? ''}`}
+      description={draft?.isNew ? 'Satu group per project atau tim, misalnya Minerva atau EVA.' : undefined}
+    >
+      <form onSubmit={submit} className="space-y-4">
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Slug" hint={draft?.isNew ? 'Huruf kecil, angka, dan \'-\'' : 'Tidak bisa diubah'}>
+            <input
+              className="input w-full font-mono"
+              required
+              value={slug}
+              onChange={(e) => setSlug(e.target.value)}
+              placeholder="athena"
+              pattern="[a-z0-9][a-z0-9\-]*"
+              disabled={!draft?.isNew}
+            />
+          </Field>
+          <Field label="Nama">
             <input className="input w-full" required value={name} onChange={(e) => setName(e.target.value)} placeholder="Athena" />
-          </fieldset>
+          </Field>
         </div>
-        <fieldset className="fieldset">
-          <legend className="fieldset-legend">Webhook Teams (Workflows)</legend>
-          <input className="input w-full" value={webhook} onChange={(e) => setWebhook(e.target.value)} placeholder="https://…" type="url" />
-        </fieldset>
-        {upsert.error && <div role="alert" className="alert alert-error alert-soft text-sm">{upsert.error.message}</div>}
-        {upsert.isSuccess && <div role="status" className="alert alert-success alert-soft text-sm">Group disimpan.</div>}
-        <div className="card-actions justify-end">
-          <button className="btn btn-primary" disabled={upsert.isPending}>
+        <Field
+          label="Webhook Teams (Workflows)"
+          hint={draft?.isNew ? 'Opsional; tanpa ini notifikasi memakai webhook default' : 'Kosongkan untuk tidak mengubah webhook yang ada'}
+        >
+          <input className="input w-full" type="url" value={webhook} onChange={(e) => setWebhook(e.target.value)} placeholder="https://…" />
+        </Field>
+        {upsert.error && (
+          <div role="alert" className="alert alert-error alert-soft text-sm">
+            {upsert.error.message}
+          </div>
+        )}
+        <div className="modal-action">
+          <button type="button" className="btn btn-ghost h-11" onClick={onClose}>
+            Batal
+          </button>
+          <button className="btn btn-primary h-11 px-6" disabled={upsert.isPending}>
             {upsert.isPending && <span className="loading loading-spinner loading-sm" />}
             Simpan
           </button>
         </div>
-      </div>
-    </form>
+      </form>
+    </Modal>
   )
 }
 
-function InlineEdit({ value, placeholder, onSave }: { value: string; placeholder: string; onSave: (v: string) => void }) {
-  const [draft, setDraft] = useState(value)
+function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
   return (
-    <input
-      className="input input-sm input-ghost w-full"
-      value={draft}
-      placeholder={placeholder}
-      onChange={(e) => setDraft(e.target.value)}
-      onBlur={() => draft !== value && onSave(draft)}
-      onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
-    />
+    <label className="block min-w-0 space-y-1.5">
+      <span className="text-sm font-medium">{label}</span>
+      {children}
+      {hint && <span className="block text-xs text-base-content/50">{hint}</span>}
+    </label>
   )
 }
