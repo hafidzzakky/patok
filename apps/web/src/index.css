@@ -363,6 +363,16 @@
   animation: dot-ping 1.6s var(--ease) infinite;
 }
 
+/* ---------------------------------------------------------------- scroll list */
+/* A list that scrolls inside its card: thin scrollbar, and the bottom edge fades so it is
+   clear there is more below. */
+.scroll-list {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in oklch, var(--color-base-content) 18%, transparent) transparent;
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 2rem), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 2rem), transparent);
+}
+
 /* ---------------------------------------------------------------- toast */
 @keyframes toast-in {
   from {

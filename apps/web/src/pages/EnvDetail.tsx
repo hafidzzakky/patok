@@ -437,8 +437,15 @@ function Activity({ history, loading, now }: { history?: History; loading: boole
   }, [history, filter, now])
 
   return (
-    <section aria-labelledby="activity-h" className="enter surface min-w-0 self-start p-5 sm:p-6" style={{ '--i': 4 } as CSSProperties}>
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    // On large screens the side panels set the row height: `contain: size` keeps this card's own
+    // content out of the row's sizing, the grid stretches it to match, and the list scrolls inside.
+    // Stacked on a phone it is capped instead.
+    <section
+      aria-labelledby="activity-h"
+      className="enter surface flex max-h-[34rem] min-w-0 flex-col p-5 sm:p-6 lg:max-h-none lg:min-h-[24rem] lg:[contain:size]"
+      style={{ '--i': 4 } as CSSProperties}
+    >
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
         <h2 id="activity-h" className="text-lg font-semibold">
           Aktivitas
         </h2>
@@ -465,10 +472,12 @@ function Activity({ history, loading, now }: { history?: History; loading: boole
           {filter === 'deploy' ? 'Belum ada deploy tercatat.' : filter === 'claim' ? 'Belum pernah di-claim.' : 'Belum ada aktivitas.'}
         </p>
       ) : (
-        <div key={filter} className="swap-in mt-4 space-y-5">
+        <div key={filter} className="swap-in scroll-list -mx-2 mt-3 min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-2 pb-6">
           {groups.map((g) => (
             <div key={g.day}>
-              <h3 className="mb-1 text-xs font-medium text-base-content/50">{g.day}</h3>
+              <h3 className="sticky top-0 z-10 -mx-2 mb-0.5 bg-base-100/90 px-2 py-1.5 text-xs font-medium text-base-content/50 backdrop-blur">
+                {g.day}
+              </h3>
               <ol>
                 {g.events.map((e, i) => (
                   <li key={e.key} className="relative flex gap-3 py-2.5">
