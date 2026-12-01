@@ -194,7 +194,7 @@ export function EnvCard({ env, me, now, onClaim }: Props) {
                 </button>
               )}
               <button
-                className="btn btn-ghost h-11 flex-1 text-error hover:bg-error/10"
+                className="btn h-11 flex-1 border-error/25 bg-base-100 text-error hover:border-error/50 hover:bg-[color-mix(in_oklch,var(--color-error)_8%,var(--color-base-100))]"
                 disabled={release.isPending}
                 onClick={() => {
                   const msg = mine
@@ -211,7 +211,9 @@ export function EnvCard({ env, me, now, onClaim }: Props) {
           )}
           {env.url && (
             <a
-              className={`btn btn-ghost btn-square h-11 w-11 shrink-0 ${!claim || canManage ? '' : 'ml-auto'}`}
+              className={`btn btn-square h-11 w-11 shrink-0 border-base-300 bg-base-100 hover:border-base-content/30 hover:bg-base-200 ${
+                !claim || canManage ? '' : 'ml-auto'
+              }`}
               href={env.url}
               target="_blank"
               rel="noreferrer"
