@@ -61,3 +61,15 @@ export function ago(iso: string, now: number) {
   if (mins < 60 * 24) return `${Math.floor(mins / 60)} jam lalu`
   return `${Math.floor(mins / 60 / 24)} hari lalu`
 }
+
+const dayFmt = new Intl.DateTimeFormat('id-ID', { weekday: 'long', day: 'numeric', month: 'long' })
+
+/** "Hari ini", "Kemarin", or "Senin, 29 November" — for grouping an activity feed by day. */
+export function dayLabel(iso: string, now: number) {
+  const d = new Date(iso)
+  const start = (t: Date) => new Date(t.getFullYear(), t.getMonth(), t.getDate()).getTime()
+  const diff = Math.round((start(new Date(now)) - start(d)) / 86_400_000)
+  if (diff === 0) return 'Hari ini'
+  if (diff === 1) return 'Kemarin'
+  return dayFmt.format(d)
+}

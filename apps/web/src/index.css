@@ -45,11 +45,22 @@
   body {
     @apply text-base-content antialiased;
     min-height: 100vh;
-    /* A soft page gradient: an olive (primary) wash from the top left, warm sand from the
-       top right, settling into the base color. Fixed so it stays put while the page scrolls. */
     background-color: var(--color-base-200);
+    /* Own stacking context, so the gradient layer below (z-index: -1) paints above this
+       background instead of under it. */
+    isolation: isolate;
+  }
+  /* A soft page gradient: an olive (primary) wash from the top left, warm sand from the
+     top right, settling into the base color. Painted on a fixed layer behind the page rather
+     than with background-attachment: fixed, which iOS ignores (the gradient then stopped
+     part way down long pages). */
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    z-index: -1;
     background-image: var(--page-bg);
-    background-attachment: fixed;
+    pointer-events: none;
   }
   /* Sentence case everywhere; daisyUI's table header is the one place tracked caps would creep in. */
   .table thead th {
@@ -212,6 +223,24 @@
 @media (hover: hover) and (pointer: fine) {
   .env-card:hover .env-watermark {
     transform: translateX(-4px);
+  }
+}
+
+/* The detail page's hero: a bigger topo and number. */
+.env-hero .env-topo {
+  width: 30rem;
+  opacity: 0.2;
+}
+.env-hero .env-watermark {
+  font-size: 9rem;
+  bottom: -2.4rem;
+  right: -0.6rem;
+  opacity: 0.5;
+}
+@media (max-width: 767px) {
+  .env-hero .env-watermark {
+    font-size: 6rem;
+    bottom: -1.6rem;
   }
 }
 
