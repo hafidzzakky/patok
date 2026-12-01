@@ -55,6 +55,170 @@ Identitas yang dipakai adalah **username GitLab**: login dashboard memakai GitLa
 
 </details>
 
+## Alur kerja
+
+Bagian ini menjelaskan apa yang terjadi di balik layar, dari developer membuka dashboard sampai pipeline men-deploy.
+
+### 1. Sehari-hari sebagai developer
+
+1. **Buka Patok** dan masuk dengan tombol **Masuk dengan GitLab**.
+2. **Cari env yang kosong** di dashboard (titik hijau "Kosong"), per group (Minerva, EVA, ...).
+3. **Patok env-nya**: klik **Claim**, pilih durasi (1, 2, 4, atau 8 jam, atau **tanpa batas waktu**), isi branch dan keperluan, lalu tambahkan **anggota tim** kalau rekan setim juga akan deploy ke env itu.
+4. **Deploy seperti biasa** dari GitLab. Job deploy memanggil Patok dulu; karena env sudah kamu patok, deploy jalan.
+   - Langsung deploy tanpa claim juga boleh: kalau env-nya kosong, pipeline **otomatis mematok** env itu untukmu.
+5. **Perlu lebih lama?** Klik **+1 jam** sebelum habis. Patok mengirim pengingat ke Teams 30 menit sebelumnya.
+6. **Sudah selesai?** Klik **Lepas**, supaya env langsung bisa dipakai orang lain. Kalau lupa, claim berdurasi dilepas otomatis saat waktunya habis.
+
+### 2. Siklus hidup claim
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    [*] --> Kosong
+    Kosong --> Dipakai: Claim (web) atau<br/>deploy pertama (CI auto-claim)
+    Dipakai --> Dipakai: +1 jam / ubah anggota tim
+    Dipakai --> HampirHabis: sisa ≤ 30 menit<br/>(pengingat ke Teams)
+    HampirHabis --> Dipakai: +1 jam
+    HampirHabis --> Kosong: waktu habis<br/>(dilepas otomatis)
+    Dipakai --> Kosong: Lepas (pemegang)<br/>atau lepas paksa (admin)
+    Kosong --> Nonaktif: admin menonaktifkan
+    Nonaktif --> Kosong: admin mengaktifkan
+    HampirHabis: Hampir habis
+```
+
+| Aturan | Nilai default | Diatur lewat |
+|---|---|---|
+| Durasi claim kalau tidak dipilih (termasuk auto-claim dari CI) | 4 jam | `DEFAULT_CLAIM_MINUTES` |
+| Durasi maksimal satu claim, dan batas atas saat menambah waktu | 12 jam dari sekarang | `MAX_CLAIM_MINUTES` |
+| Durasi minimal | 1 menit | — |
+| Claim aktif per orang per group (claim tanpa batas ikut dihitung) | 2 | `MAX_CLAIMS_PER_USER_PER_GROUP` |
+| Pengingat sebelum habis | 30 menit sebelumnya, sekali per claim (di-reset kalau waktu ditambah) | `REMINDER_BEFORE_MINUTES` |
+| Claim tanpa batas waktu | diizinkan; keperluan wajib diisi; pengingat setiap 24 jam; tidak bisa ditambah waktunya | `ALLOW_INDEFINITE_CLAIMS`, `INDEFINITE_REMINDER_HOURS` |
+
+Hal yang perlu diketahui:
+- **Satu env hanya bisa punya satu claim aktif.** Database menjaganya dengan unique index, jadi kalau dua orang menekan Claim bersamaan, hanya satu yang berhasil; yang lain mendapat pesan bahwa env baru saja di-claim orang lain.
+- **Claim yang sudah lewat waktu dianggap selesai seketika**, walaupun sweeper (lihat nomor 4) belum sempat menutupnya. Dashboard dan pipeline sudah memperlakukan env itu sebagai kosong.
+- **Pemegang** bisa menambah waktu, mengubah anggota tim, dan melepas. **Anggota tim** hanya boleh deploy. **Admin** bisa menambah waktu dan melepas paksa claim siapa pun.
+- Claim tanpa batas waktu hanya berakhir kalau dilepas manual oleh pemegang atau admin.
+
+### 3. Deploy lewat pipeline
+
+Template `ci/patok.yml` menambahkan dua langkah ke job deploy: pengecekan **sebelum** deploy, dan pencatatan **sesudah** deploy.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Dev as Developer
+    participant GL as GitLab CI (job deploy)
+    participant P as Patok API
+    participant T as MS Teams
+    Dev->>GL: Jalankan pipeline (TARGET_ENV=dev-003)
+    Note over GL: resource_group patok-dev-003:<br/>satu deploy per env pada satu waktu
+    GL->>P: before_script: POST /ci/check<br/>(env, GITLAB_USER_LOGIN, ref, sha, project)
+    alt Env kosong
+        P->>P: Auto-claim untuk developer (durasi default)
+        P->>T: "dev-003 di-claim oleh @dev"
+        P-->>GL: 200 allowed (auto_claimed)
+    else Env milik developer atau timnya
+        P-->>GL: 200 allowed (owned)
+    else Env milik orang lain
+        P-->>GL: 409 "dev-003 sedang dipakai @citra (...) sampai 18:45"
+        GL-->>Dev: Job gagal, tidak ada yang di-deploy
+    else PATOK_FORCE=true dan developer adalah admin
+        P->>P: Catat force_deploy di audit_log (claim tetap milik pemegang)
+        P->>T: "FORCE deploy ke dev-003 oleh @lead"
+        P-->>GL: 200 allowed (forced)
+    end
+    GL->>GL: script: deploy (helm, kubectl, ...)
+    GL->>P: after_script: POST /ci/deployments (status success/failed)
+    P->>T: "@dev deploy ke dev-003 (success)"
+    opt PATOK_ANNOTATE_NS=true
+        GL->>GL: kubectl annotate namespace dev-003 patok/deployed-by=...
+    end
+```
+
+- Identitas developer diambil dari `GITLAB_USER_LOGIN`, yaitu username GitLab yang sama dengan yang dipakai untuk login dashboard.
+- Pipeline mengautentikasi diri ke Patok dengan `PATOK_TOKEN` (sama dengan `CI_TOKEN` di server).
+- Kalau Patok tidak bisa dihubungi, job **gagal** dengan pesan yang jelas, supaya deploy tidak diam-diam melewati pengecekan.
+- Langkah pencatatan di `after_script` tidak pernah membuat job gagal. Deploy yang ditolak tidak dicatat.
+- Env yang **dinonaktifkan** admin tidak bisa di-claim maupun di-deploy lewat pipeline.
+
+### 4. Proses latar (sweeper)
+
+Setiap **1 menit**, server menjalankan sweeper yang:
+1. **Melepas claim yang habis waktu** (alasan "habis waktu" di riwayat) dan mengirim notifikasi "env sekarang kosong" ke Teams.
+2. **Mengirim pengingat "hampir habis"** untuk claim yang sisa waktunya ≤ 30 menit, sekali per claim.
+3. **Mengirim pengingat "masih dipakai?"** untuk claim tanpa batas waktu, setiap 24 jam sejak claim dibuat (atau sejak pengingat terakhir).
+
+Sweeper aman dijalankan di beberapa replica sekaligus, karena setiap claim hanya bisa ditandai sekali di database.
+
+### 5. Notifikasi MS Teams
+
+Setiap group bisa punya webhook Teams sendiri (diatur di halaman Admin). Kalau tidak ada, dipakai `TEAMS_WEBHOOK_URL`. Kalau keduanya kosong, notifikasi tidak dikirim.
+
+| Kejadian | Kapan | Isi kartu |
+|---|---|---|
+| Claim | Env di-claim (web atau auto-claim CI) | Pemegang, branch, sampai kapan, keperluan, anggota |
+| Dilepas | Pemegang melepas, atau admin melepas paksa | Siapa yang melepas |
+| Habis waktu | Sweeper melepas claim yang habis | Env sekarang kosong |
+| Hampir habis | 30 menit sebelum habis | Ajakan menambah waktu |
+| Masih dipakai? | Setiap 24 jam untuk claim tanpa batas | Sejak kapan, keperluan, branch |
+| Deploy | Setelah job deploy selesai | Project, ref, commit, sukses/gagal |
+| Force deploy | Admin melewati claim orang lain | Pemegang claim, ref |
+
+Setiap kartu punya tombol **Buka di Patok** ke halaman detail env, dan tombol ke pipeline kalau ada.
+
+### 6. Login dengan GitLab
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as Pengguna
+    participant B as Browser
+    participant P as Patok
+    participant G as GitLab (self-hosted)
+    U->>B: Klik "Masuk dengan GitLab"
+    B->>P: GET /auth/login
+    P-->>B: Redirect ke GitLab /oauth/authorize (+ state acak di cookie)
+    B->>G: Login GitLab (kalau belum) dan setujui akses read_user
+    G-->>B: Redirect ke /auth/callback?code=...&state=...
+    B->>P: GET /auth/callback
+    P->>P: Cocokkan state (tolak kalau tidak sama)
+    P->>G: Tukar code dengan access token
+    P->>G: GET /api/v4/user (username, nama, avatar)
+    P-->>B: Set cookie sesi (berlaku 7 hari), redirect ke dashboard
+```
+
+- Patok hanya meminta scope `read_user`, dan tidak menyimpan token GitLab setelah login.
+- Status **admin** tidak disimpan di cookie. Status itu dihitung ulang di setiap request dari `ADMIN_USERS`, jadi menghapus seseorang dari daftar itu langsung berlaku.
+- Semua request yang mengubah data dari browser wajib membawa header `X-Requested-With: patok` (proteksi CSRF).
+
+### 7. Siapa boleh apa
+
+| Aksi | Siapa saja (login) | Anggota tim claim | Pemegang claim | Admin (`ADMIN_USERS`) | Pipeline (`PATOK_TOKEN`) |
+|---|:-:|:-:|:-:|:-:|:-:|
+| Melihat dashboard, detail, riwayat | ✓ | ✓ | ✓ | ✓ | |
+| Claim env yang kosong | ✓ | ✓ | ✓ | ✓ | auto-claim |
+| Deploy ke env | hanya kalau kosong | ✓ | ✓ | force | |
+| Tambah waktu, lepas | | | ✓ | ✓ (lepas paksa) | |
+| Ubah anggota tim | | | ✓ | ✓ | |
+| Kelola env & group, aktif/nonaktif | | | | ✓ | |
+| Cek deploy, catat deployment | | | | | ✓ |
+
+### 8. Data dan jejak audit
+
+Semua data ada di PostgreSQL; migrasi dijalankan otomatis saat server start.
+
+| Tabel | Isi |
+|---|---|
+| `groups` | Project/tim (Minerva, EVA, ...) dan webhook Teams-nya |
+| `environments` | Env dev, group-nya, namespace Kubernetes, URL aplikasi, aktif/nonaktif |
+| `claims` | Siapa memegang env apa, branch, keperluan, anggota tim, mulai, habis (kosong = tanpa batas), kapan dan kenapa dilepas |
+| `deployments` | Setiap deploy yang tercatat dari pipeline: siapa, project, ref, commit, status, force |
+| `audit_log` | Jejak semua aksi: `claim`, `extend`, `release`, `update_members`, `force_deploy`, `create_env`, `update_env`, `upsert_group` |
+
+Riwayat claim dan deploy per env bisa dilihat di halaman detail env (timeline **Aktivitas**).
+
 ## Tema & warna
 
 UI memakai **daisyUI v5**, dengan arah desain yang diadaptasi dari prinsip [Taste Skill](https://www.tasteskill.dev/) (skill-nya sendiri tidak dipasang, karena ditujukan untuk landing page):
