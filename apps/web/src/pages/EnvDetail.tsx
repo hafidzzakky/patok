@@ -1,12 +1,12 @@
 import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { useEnvironment, useHistory } from '../api/queries'
+import { useEnvironment, useHistory, useUpdateMembers } from '../api/queries'
 import type { Me } from '../api/types'
 import { Avatar } from '../components/Avatar'
 import { ClaimDialog } from '../components/ClaimDialog'
 import { EnvCard } from '../components/EnvCard'
-import { ArrowLeftIcon, ExternalIcon, LockIcon, RocketIcon } from '../components/icons'
-import { dateTime, formatDuration, useNow } from '../lib/time'
+import { ArrowLeftIcon, ExternalIcon, LockIcon, RocketIcon, UsersIcon } from '../components/icons'
+import { dateTime, formatDuration, parseUsernames, useNow } from '../lib/time'
 
 const REASON: Record<string, { label: string; cls: string }> = {
   released: { label: 'dilepas', cls: 'badge-ghost' },
@@ -68,6 +68,9 @@ export function EnvDetail({ me }: { me: Me }) {
                 </>
               )}
             </dl>
+            {e.claim && (e.claim.username.toLowerCase() === me.user.username.toLowerCase() || me.user.isAdmin) && (
+              <MembersEditor key={e.claim.id} envName={e.name} members={e.claim.members} />
+            )}
           </div>
         </div>
       </div>
@@ -134,9 +137,9 @@ export function EnvDetail({ me }: { me: Me }) {
         {history.data?.claims.length ? (
           <ul className="timeline timeline-vertical timeline-compact">
             {history.data.claims.map((c, i, all) => {
-              const end = c.releasedAt ?? c.expiresAt
-              const mins = (new Date(end).getTime() - new Date(c.startedAt).getTime()) / 60_000
               const active = !c.releasedAt
+              const end = c.releasedAt ?? (c.expiresAt === null ? new Date(now).toISOString() : c.expiresAt)
+              const mins = (new Date(end).getTime() - new Date(c.startedAt).getTime()) / 60_000
               return (
                 <li key={c.id}>
                   {i > 0 && <hr className={active ? 'bg-primary' : ''} />}
@@ -158,8 +161,13 @@ export function EnvDetail({ me }: { me: Me }) {
                       <span className="ml-auto text-xs text-base-content/50">{dateTime(c.startedAt)}</span>
                     </div>
                     <p className="mt-2 text-sm text-base-content/70">
-                      <code className="text-xs">{c.branch || '—'}</code> · {formatDuration(mins)}
+                      <code className="text-xs">{c.branch || '—'}</code> ·{' '}
+                      {c.expiresAt === null && (
+                        <span className="badge badge-warning badge-soft badge-xs mr-1 align-middle">tanpa batas</span>
+                      )}
+                      {active && c.expiresAt === null ? `berjalan ${formatDuration(mins)}` : formatDuration(mins)}
                       {c.purpose && <> · {c.purpose}</>}
+                      {c.members.length > 0 && <> · tim: @{c.members.join(', @')}</>}
                     </p>
                   </div>
                   {i < all.length - 1 && <hr />}
@@ -174,6 +182,41 @@ export function EnvDetail({ me }: { me: Me }) {
 
       <ClaimDialog envName={claiming} policy={me.policy} onClose={() => setClaiming(null)} />
     </div>
+  )
+}
+
+function MembersEditor({ envName, members }: { envName: string; members: string[] }) {
+  const update = useUpdateMembers()
+  const [draft, setDraft] = useState(members.join(', '))
+  const dirty = parseUsernames(draft).join(',') !== members.join(',')
+
+  return (
+    <form
+      className="mt-4 space-y-2 border-t border-dashed border-base-300 pt-4"
+      onSubmit={(ev) => {
+        ev.preventDefault()
+        update.mutate({ name: envName, members: parseUsernames(draft) })
+      }}
+    >
+      <p className="flex items-center gap-2 text-sm font-medium">
+        <UsersIcon width={16} height={16} /> Anggota tim yang boleh deploy
+      </p>
+      <div className="join w-full">
+        <input
+          className="input join-item w-full"
+          value={draft}
+          onChange={(ev) => setDraft(ev.target.value)}
+          placeholder="budi, citra"
+          aria-label="Anggota tim"
+        />
+        <button className="btn btn-primary join-item" disabled={!dirty || update.isPending}>
+          {update.isPending && <span className="loading loading-spinner loading-xs" />}
+          Simpan
+        </button>
+      </div>
+      {update.error && <p className="text-sm text-error">{update.error.message}</p>}
+      {update.isSuccess && !dirty && <p className="text-sm text-success">Anggota tersimpan.</p>}
+    </form>
   )
 }
 

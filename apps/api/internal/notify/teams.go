@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/hafidzzakky/hantam/apps/api/internal/envlock"
@@ -86,6 +87,9 @@ func describe(ev envlock.Event) (title, color string, facts []map[string]string)
 		if ev.Claim == nil {
 			return "-"
 		}
+		if ev.Claim.ExpiresAt == nil {
+			return "tanpa batas (lepas manual)"
+		}
 		return ev.Claim.ExpiresAt.Local().Format("02 Jan 15:04")
 	}
 	branch := func() string {
@@ -96,8 +100,14 @@ func describe(ev envlock.Event) (title, color string, facts []map[string]string)
 	}
 	switch ev.Kind {
 	case envlock.EventClaimed:
-		return fmt.Sprintf("🔒 %s di-claim oleh @%s", ev.Env, ev.Actor), "Accent",
-			[]map[string]string{fact("Branch", branch()), fact("Sampai", until())}
+		facts := []map[string]string{fact("Branch", branch()), fact("Sampai", until())}
+		if ev.Claim != nil && ev.Claim.Purpose != "" {
+			facts = append(facts, fact("Keperluan", ev.Claim.Purpose))
+		}
+		if ev.Claim != nil && len(ev.Claim.Members) > 0 {
+			facts = append(facts, fact("Anggota", "@"+strings.Join(ev.Claim.Members, ", @")))
+		}
+		return fmt.Sprintf("🔒 %s di-claim oleh @%s", ev.Env, ev.Actor), "Accent", facts
 	case envlock.EventReleased:
 		t := fmt.Sprintf("✅ %s sekarang kosong", ev.Env)
 		if ev.Claim != nil && ev.Claim.Username != ev.Actor {
@@ -109,6 +119,17 @@ func describe(ev envlock.Event) (title, color string, facts []map[string]string)
 	case envlock.EventExpiring:
 		return fmt.Sprintf("⏰ @%s, claim kamu di %s habis %s. Extend di dashboard kalau masih dipakai.",
 			ev.Actor, ev.Env, until()), "Warning", nil
+	case envlock.EventStillHeld:
+		since := "-"
+		if ev.Claim != nil {
+			since = ev.Claim.StartedAt.Local().Format("02 Jan 15:04")
+		}
+		purpose := "-"
+		if ev.Claim != nil && ev.Claim.Purpose != "" {
+			purpose = ev.Claim.Purpose
+		}
+		return fmt.Sprintf("♾️ @%s masih memegang %s tanpa batas waktu. Lepas di dashboard kalau sudah selesai.", ev.Actor, ev.Env),
+			"Warning", []map[string]string{fact("Sejak", since), fact("Keperluan", purpose), fact("Branch", branch())}
 	case envlock.EventDeployed:
 		icon, color := "🚀", "Default"
 		if ev.Status == "failed" {

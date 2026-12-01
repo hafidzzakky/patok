@@ -37,6 +37,8 @@ spec:
             - { name: DEFAULT_CLAIM_MINUTES, value: "240" }
             - { name: MAX_CLAIM_MINUTES, value: "720" }
             - { name: MAX_CLAIMS_PER_USER_PER_GROUP, value: "2" }
+            - { name: ALLOW_INDEFINITE_CLAIMS, value: "true" }
+            - { name: INDEFINITE_REMINDER_HOURS, value: "24" }
           envFrom:
             - secretRef: { name: envlock }
           readinessProbe:

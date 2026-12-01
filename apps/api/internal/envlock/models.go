@@ -5,6 +5,7 @@ package envlock
 import (
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -23,8 +24,10 @@ type Claim struct {
 	Branch        string     `json:"branch"`
 	Purpose       string     `json:"purpose"`
 	Source        string     `json:"source"`
+	Members       []string   `json:"members"` // other usernames allowed to deploy while held
 	StartedAt     time.Time  `json:"startedAt"`
-	ExpiresAt     time.Time  `json:"expiresAt"`
+	ExpiresAt     *time.Time `json:"expiresAt"` // nil = no time limit
+	Indefinite    bool       `json:"indefinite"`
 	ReleasedAt    *time.Time `json:"releasedAt,omitempty"`
 	ReleaseReason *string    `json:"releaseReason,omitempty"`
 }
@@ -82,10 +85,45 @@ func errForbidden(format string, a ...any) *Error {
 }
 
 func errHeld(env string, c *Claim) *Error {
+	who := "@" + c.Username
+	if len(c.Members) > 0 {
+		who += " + tim (@" + strings.Join(c.Members, ", @") + ")"
+	}
 	return &Error{
 		Status: http.StatusConflict, Code: "env_held", Claim: c,
-		Message: fmt.Sprintf("%s sedang dipakai @%s (%s) sampai %s",
-			env, c.Username, orDash(c.Branch), c.ExpiresAt.Local().Format("02 Jan 15:04")),
+		Message: fmt.Sprintf("%s sedang dipakai %s (%s) %s", env, who, orDash(c.Branch), c.Until()),
+	}
+}
+
+// Until describes when the claim ends, for messages: "sampai 01 Dec 18:45" or "tanpa batas waktu".
+func (c *Claim) Until() string {
+	if c.ExpiresAt == nil {
+		s := "tanpa batas waktu"
+		if c.Purpose != "" {
+			s += ", untuk: " + c.Purpose
+		}
+		return s
+	}
+	return "sampai " + c.ExpiresAt.Local().Format("02 Jan 15:04")
+}
+
+// CanDeploy reports whether username is the holder or one of the members.
+func (c *Claim) CanDeploy(username string) bool {
+	if strings.EqualFold(c.Username, username) {
+		return true
+	}
+	for _, m := range c.Members {
+		if strings.EqualFold(m, username) {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *Claim) normalize() {
+	c.Indefinite = c.ExpiresAt == nil
+	if c.Members == nil {
+		c.Members = []string{}
 	}
 }
 

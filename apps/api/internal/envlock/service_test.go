@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -55,6 +56,7 @@ func setup(t *testing.T) (*envlock.Service, *clock, *recorder) {
 	rec := &recorder{}
 	svc := envlock.NewService(pool, envlock.Policy{
 		DefaultClaim: 4 * time.Hour, MaxClaim: 12 * time.Hour, MaxClaimsPerGroup: 2, ReminderBefore: 30 * time.Minute,
+		AllowIndefinite: true, IndefiniteReminder: 24 * time.Hour,
 	}, rec, "https://example.invalid/webhook")
 	clk := &clock{t: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)}
 	svc.Now = clk.now
@@ -305,5 +307,122 @@ func TestAdminManageEnvironments(t *testing.T) {
 	all, _ := svc.ListEnvironments(ctx, "athena", true)
 	if len(active) != 0 || len(all) != 1 {
 		t.Fatalf("inactive filtering: %d %d", len(active), len(all))
+	}
+}
+
+func TestIndefiniteClaim(t *testing.T) {
+	svc, clk, rec := setup(t)
+	ctx := context.Background()
+
+	if _, err := svc.Claim(ctx, "andi", "dev-003", envlock.ClaimInput{Indefinite: true}); code(err) != "invalid" {
+		t.Fatalf("indefinite without purpose: %v", err)
+	}
+	c, err := svc.Claim(ctx, "andi", "dev-003", envlock.ClaimInput{Indefinite: true, Purpose: "integrasi payment gateway",
+		Members: []string{"@budi", "Budi", " citra ", "andi", ""}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.ExpiresAt != nil || !c.Indefinite {
+		t.Fatalf("expected no expiry: %+v", c)
+	}
+	if len(c.Members) != 2 || c.Members[0] != "budi" || c.Members[1] != "citra" {
+		t.Fatalf("members not cleaned: %v", c.Members)
+	}
+	if _, err := svc.Extend(ctx, "andi", "dev-003", time.Hour, false); code(err) != "invalid" {
+		t.Fatalf("extend indefinite: %v", err)
+	}
+
+	// A week later it is still held, and the holder got one reminder per day.
+	for i := 0; i < 7*24; i++ {
+		clk.add(time.Hour)
+		if err := svc.Sweep(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e, _ := svc.GetEnvironment(ctx, "dev-003")
+	if e.Claim == nil || e.Claim.Username != "andi" {
+		t.Fatalf("indefinite claim disappeared: %+v", e.Claim)
+	}
+	time.Sleep(50 * time.Millisecond)
+	rec.mu.Lock()
+	var still int
+	for _, ev := range rec.events {
+		if ev.Kind == envlock.EventStillHeld {
+			still++
+		}
+	}
+	rec.mu.Unlock()
+	if still != 7 {
+		t.Fatalf("want 7 daily reminders, got %d", still)
+	}
+
+	// Counts toward the per-user limit like any other claim.
+	if _, err := svc.Claim(ctx, "andi", "dev-004", envlock.ClaimInput{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Claim(ctx, "andi", "dev-005", envlock.ClaimInput{}); code(err) != "limit_reached" {
+		t.Fatalf("limit with indefinite: %v", err)
+	}
+
+	// Only manual release frees it.
+	if err := svc.Release(ctx, "andi", "dev-003", false); err != nil {
+		t.Fatal(err)
+	}
+	if e, _ := svc.GetEnvironment(ctx, "dev-003"); e.Claim != nil {
+		t.Fatal("still held after release")
+	}
+}
+
+func TestIndefiniteDisabledByPolicy(t *testing.T) {
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	svc, _, _ := setup(t)
+	pool, _ := pgxpool.New(context.Background(), url)
+	defer pool.Close()
+	off := envlock.NewService(pool, envlock.Policy{DefaultClaim: time.Hour, MaxClaim: 2 * time.Hour, MaxClaimsPerGroup: 2}, nil, "")
+	_ = svc
+	if _, err := off.Claim(context.Background(), "andi", "dev-001", envlock.ClaimInput{Indefinite: true, Purpose: "x"}); code(err) != "forbidden" {
+		t.Fatalf("want forbidden, got %v", err)
+	}
+}
+
+func TestMembersCanDeploy(t *testing.T) {
+	svc, _, _ := setup(t)
+	ctx := context.Background()
+	isAdmin := func(string) bool { return false }
+
+	if _, err := svc.Claim(ctx, "andi", "dev-eva-002", envlock.ClaimInput{Indefinite: true, Purpose: "sprint EVA",
+		Members: []string{"budi"}}); err != nil {
+		t.Fatal(err)
+	}
+	res, err := svc.CICheck(ctx, envlock.CICheckInput{Env: "dev-eva-002", User: "BUDI"}, isAdmin)
+	if err != nil || res.Action != "owned" {
+		t.Fatalf("member deploy: %+v %v", res, err)
+	}
+	_, err = svc.CICheck(ctx, envlock.CICheckInput{Env: "dev-eva-002", User: "citra"}, isAdmin)
+	var de *envlock.Error
+	if !errors.As(err, &de) || de.Code != "env_held" {
+		t.Fatalf("non-member: %v", err)
+	}
+	for _, want := range []string{"tanpa batas waktu", "sprint EVA", "@budi"} {
+		if !strings.Contains(de.Message, want) {
+			t.Fatalf("message %q missing %q", de.Message, want)
+		}
+	}
+
+	// Only the holder (or admin) edits members.
+	if _, err := svc.UpdateMembers(ctx, "budi", "dev-eva-002", []string{"budi", "citra"}, false); code(err) != "forbidden" {
+		t.Fatalf("member editing members: %v", err)
+	}
+	if _, err := svc.UpdateMembers(ctx, "andi", "dev-eva-002", []string{"budi", "citra"}, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.CICheck(ctx, envlock.CICheckInput{Env: "dev-eva-002", User: "citra"}, isAdmin); err != nil {
+		t.Fatalf("citra after being added: %v", err)
+	}
+	if _, err := svc.UpdateMembers(ctx, "andi", "dev-eva-002", []string{"bad user!"}, false); code(err) != "invalid" {
+		t.Fatalf("invalid member: %v", err)
 	}
 }

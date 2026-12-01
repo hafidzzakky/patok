@@ -11,6 +11,8 @@ export interface Policy {
   defaultClaimMinutes: number
   maxClaimMinutes: number
   maxClaimsPerUserPerGroup: number
+  allowIndefinite: boolean
+  indefiniteReminderHours: number
 }
 
 export interface Me {
@@ -31,8 +33,12 @@ export interface Claim {
   branch: string
   purpose: string
   source: 'web' | 'ci'
+  /** Teammates who may also deploy while this claim is held. */
+  members: string[]
   startedAt: string
-  expiresAt: string
+  /** null = no time limit (only released by hand). */
+  expiresAt: string | null
+  indefinite: boolean
   releasedAt?: string
   releaseReason?: 'released' | 'expired' | 'admin'
 }
@@ -69,6 +75,8 @@ export interface History {
 
 export interface ClaimRequest {
   durationMinutes?: number
+  indefinite?: boolean
+  members?: string[]
   branch?: string
   purpose?: string
 }

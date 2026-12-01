@@ -9,11 +9,16 @@ export function envStatus(env: Environment, me: User, now: number): EnvStatus {
   if (!env.active) return 'inactive'
   if (!env.claim) return 'free'
   if (remaining(env.claim.expiresAt, now) <= EXPIRING_MINUTES) return 'expiring'
-  return isMine(env, me) ? 'mine' : 'held'
+  return isMine(env, me) || isMember(env, me) ? 'mine' : 'held'
 }
 
+/** The viewer holds the claim. */
 export const isMine = (env: Environment, me: User) =>
   env.claim?.username.toLowerCase() === me.username.toLowerCase()
+
+/** The viewer is a teammate on someone else's claim (may deploy, may not release). */
+export const isMember = (env: Environment, me: User) =>
+  !!env.claim?.members.some((m) => m.toLowerCase() === me.username.toLowerCase())
 
 /**
  * Status → daisyUI semantic color. Full class names are spelled out so Tailwind's

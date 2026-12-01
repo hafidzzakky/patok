@@ -29,8 +29,18 @@ export function formatShort(minutes: number) {
   return m === 0 ? `${h}j` : `${h}j ${m}m`
 }
 
-export function remaining(expiresAt: string, now: number) {
+/** Minutes left on a claim; Infinity for claims without a time limit. */
+export function remaining(expiresAt: string | null, now: number) {
+  if (expiresAt === null) return Infinity
   return Math.max(0, (new Date(expiresAt).getTime() - now) / 60_000)
+}
+
+/** Splits "a, @b  c" into ["a", "b", "c"]. */
+export function parseUsernames(s: string) {
+  return s
+    .split(/[\s,]+/)
+    .map((u) => u.replace(/^@/, '').trim())
+    .filter(Boolean)
 }
 
 const timeFmt = new Intl.DateTimeFormat('id-ID', { hour: '2-digit', minute: '2-digit' })

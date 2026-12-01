@@ -41,6 +41,7 @@ func New(svc *envlock.Service, a *auth.Auth, webDir string) *fiber.App {
 	api.Post("/environments/:name/claim", s.claim)
 	api.Post("/environments/:name/extend", s.extend)
 	api.Post("/environments/:name/release", s.release)
+	api.Put("/environments/:name/members", s.members)
 
 	admin := api.Group("/admin", a.RequireAdmin)
 	admin.Put("/groups/:slug", s.upsertGroup)
@@ -97,6 +98,8 @@ func (s *Server) me(c *fiber.Ctx) error {
 			"defaultClaimMinutes":      int(p.DefaultClaim.Minutes()),
 			"maxClaimMinutes":          int(p.MaxClaim.Minutes()),
 			"maxClaimsPerUserPerGroup": p.MaxClaimsPerGroup,
+			"allowIndefinite":          p.AllowIndefinite,
+			"indefiniteReminderHours":  int(p.IndefiniteReminder.Hours()),
 		},
 	})
 }
@@ -138,9 +141,11 @@ func (s *Server) history(c *fiber.Ctx) error {
 }
 
 type claimBody struct {
-	DurationMinutes int    `json:"durationMinutes"`
-	Branch          string `json:"branch"`
-	Purpose         string `json:"purpose"`
+	DurationMinutes int      `json:"durationMinutes"`
+	Indefinite      bool     `json:"indefinite"`
+	Branch          string   `json:"branch"`
+	Purpose         string   `json:"purpose"`
+	Members         []string `json:"members"`
 }
 
 func (s *Server) claim(c *fiber.Ctx) error {
@@ -149,7 +154,8 @@ func (s *Server) claim(c *fiber.Ctx) error {
 		return bad("body tidak valid")
 	}
 	cl, err := s.svc.Claim(c.Context(), auth.CurrentUser(c).Username, c.Params("name"), envlock.ClaimInput{
-		Duration: time.Duration(b.DurationMinutes) * time.Minute, Branch: b.Branch, Purpose: b.Purpose, Source: "web",
+		Duration: time.Duration(b.DurationMinutes) * time.Minute, Indefinite: b.Indefinite,
+		Branch: b.Branch, Purpose: b.Purpose, Members: b.Members, Source: "web",
 	})
 	if err != nil {
 		return err
@@ -176,6 +182,21 @@ func (s *Server) release(c *fiber.Ctx) error {
 		return err
 	}
 	return c.SendStatus(http.StatusNoContent)
+}
+
+func (s *Server) members(c *fiber.Ctx) error {
+	var b struct {
+		Members []string `json:"members"`
+	}
+	if err := c.BodyParser(&b); err != nil {
+		return bad("body tidak valid")
+	}
+	u := auth.CurrentUser(c)
+	cl, err := s.svc.UpdateMembers(c.Context(), u.Username, c.Params("name"), b.Members, u.IsAdmin)
+	if err != nil {
+		return err
+	}
+	return c.JSON(cl)
 }
 
 // ---------------------------------------------------------------- admin routes

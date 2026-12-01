@@ -15,12 +15,18 @@ GitLab CI deploy job ──► /ci/check ──► Env Lock API (Go + Fiber) ◄
 | Situasi saat pipeline deploy ke `TARGET_ENV` | Hasil |
 |---|---|
 | Env kosong | **Otomatis di-claim** untuk `GITLAB_USER_LOGIN` (default 4 jam), deploy lanjut |
-| Env dipegang orang yang sama | Deploy lanjut |
+| Env dipegang orang yang sama, atau kamu **anggota tim** di claim itu | Deploy lanjut |
 | Env dipegang orang lain | **Job gagal**: *"dev-001 sedang dipakai @citra (feat/onboarding-v2) sampai 18:45"* |
 | `ENVLOCK_FORCE=true` oleh admin | Deploy lanjut, tercatat di audit log + diumumkan di Teams |
 
 Aturan claim:
-- Setiap claim punya batas waktu (default 4 jam, maksimal 12 jam) dan **dilepas otomatis** saat habis.
+- Claim biasa punya batas waktu (default 4 jam, maksimal 12 jam) dan **dilepas otomatis** saat habis.
+- **Tanpa batas waktu**: untuk tim yang sedang intens di satu env dan tidak mau ditimpa. Env hanya lepas kalau dilepas manual oleh pemegang atau admin. Pengamannya:
+  - keperluan wajib diisi, dan ditampilkan ke siapa pun yang pipeline-nya ditolak;
+  - pengingat "masih dipakai?" ke Teams setiap 24 jam;
+  - tetap dihitung dalam batas claim per orang;
+  - bisa dimatikan dengan `ALLOW_INDEFINITE_CLAIMS=false`.
+- **Anggota tim**: pemegang claim bisa menambahkan username GitLab rekan setim, saat claim atau lewat halaman detail env. Anggota boleh deploy ke env itu; orang lain tetap ditolak.
 - Pengingat ke Teams dikirim 30 menit sebelum habis. Waktu bisa ditambah dengan tombol **+1 jam**.
 - Maksimal 2 env aktif per orang per group, supaya tidak ada yang menimbun env.
 - Admin bisa melepas paksa claim orang lain. Semua aksi tercatat di `audit_log`.
@@ -112,6 +118,8 @@ curl -H 'Authorization: Bearer dev-ci-token' -H 'Content-Type: application/json'
 | `DEFAULT_CLAIM_MINUTES` / `MAX_CLAIM_MINUTES` | `240` / `720` | |
 | `MAX_CLAIMS_PER_USER_PER_GROUP` | `2` | |
 | `REMINDER_BEFORE_MINUTES` | `30` | |
+| `ALLOW_INDEFINITE_CLAIMS` | `true` | Izinkan claim tanpa batas waktu |
+| `INDEFINITE_REMINDER_HOURS` | `24` | Interval pengingat Teams untuk claim tanpa batas |
 | `TZ` | — | Set `Asia/Jakarta` supaya jam di pesan CI/Teams sesuai WIB |
 | `WEB_DIR` | — | Folder hasil build web (sudah diset di Docker image) |
 
@@ -155,7 +163,7 @@ Kalau job sudah punya `before_script`/`after_script` sendiri, sisipkan bagiannya
 Office 365 Connector (Incoming Webhook lama) sudah dipensiunkan Microsoft. Gunakan **Workflows**:
 di channel Teams → `…` → **Workflows** → *"Post to a channel when a webhook request is received"*, lalu salin URL-nya ke `TEAMS_WEBHOOK_URL` atau ke group terkait di halaman Admin.
 
-Event yang dikirim: claim, release, claim habis, pengingat hampir habis, deploy (sukses/gagal), dan force deploy.
+Event yang dikirim: claim, release, claim habis, pengingat hampir habis, pengingat harian claim tanpa batas, deploy (sukses/gagal), dan force deploy.
 
 ## API
 
@@ -163,7 +171,9 @@ Event yang dikirim: claim, release, claim habis, pengingat hampir habis, deploy 
 |---|---|---|
 | GET | `/api/me`, `/api/groups`, `/api/environments[?group=]`, `/api/environments/:name[/history]` | session |
 | POST | `/api/environments/:name/claim` `{durationMinutes, branch, purpose}` | session |
+| POST | `/api/environments/:name/claim` `{indefinite: true, purpose, members}` (tanpa batas) | session |
 | POST | `/api/environments/:name/extend` `{durationMinutes}` · `/release` | session (pemilik/admin) |
+| PUT | `/api/environments/:name/members` `{members: ["budi"]}` | session (pemilik/admin) |
 | PUT/POST/PATCH | `/api/admin/groups/:slug`, `/api/admin/environments[/:name]` | session admin |
 | POST | `/ci/check`, `/ci/deployments` | `Authorization: Bearer $CI_TOKEN` |
 

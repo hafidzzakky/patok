@@ -142,6 +142,14 @@ export function useRelease() {
   )
 }
 
+export function useUpdateMembers() {
+  return useEnvMutation(
+    ({ name, members }: { name: string; members: string[] }) =>
+      put<Claim>(`/api/environments/${encodeURIComponent(name)}/members`, { members }),
+    { onSuccessClaim: (vars, claim) => ({ name: vars.name, claim }) },
+  )
+}
+
 export function useCreateEnvironment() {
   const qc = useQueryClient()
   return useMutation({

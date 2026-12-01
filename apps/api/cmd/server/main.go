@@ -43,10 +43,12 @@ func run() error {
 	}
 
 	svc := envlock.NewService(pool, envlock.Policy{
-		DefaultClaim:      cfg.DefaultClaim,
-		MaxClaim:          cfg.MaxClaim,
-		MaxClaimsPerGroup: cfg.MaxClaimsPerGroup,
-		ReminderBefore:    cfg.ReminderBefore,
+		DefaultClaim:       cfg.DefaultClaim,
+		MaxClaim:           cfg.MaxClaim,
+		MaxClaimsPerGroup:  cfg.MaxClaimsPerGroup,
+		ReminderBefore:     cfg.ReminderBefore,
+		AllowIndefinite:    cfg.AllowIndefinite,
+		IndefiniteReminder: cfg.IndefiniteReminder,
 	}, notify.NewTeams(cfg.PublicURL), cfg.TeamsWebhookURL)
 	go svc.RunSweeper(ctx, time.Minute)
 

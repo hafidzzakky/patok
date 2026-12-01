@@ -4,8 +4,8 @@ import { useExtend, useRelease } from '../api/queries'
 import type { Environment, User } from '../api/types'
 import { ago, clock, formatShort, remaining } from '../lib/time'
 import { Avatar } from './Avatar'
-import { BranchIcon, ClockIcon, ExternalIcon, LockIcon, PlusIcon, RocketIcon, UnlockIcon } from './icons'
-import { envStatus, isMine, STATUS } from './status'
+import { BranchIcon, ClockIcon, ExternalIcon, InfinityIcon, LockIcon, PlusIcon, RocketIcon, UnlockIcon, UsersIcon } from './icons'
+import { envStatus, isMember, isMine, STATUS } from './status'
 
 interface Props {
   env: Environment
@@ -24,9 +24,12 @@ export function EnvCard({ env, me, now, onClaim }: Props) {
   const error = extend.error ?? release.error
 
   const claim = env.claim
+  const indefinite = !!claim && claim.expiresAt === null
   const left = claim ? remaining(claim.expiresAt, now) : 0
-  const total = claim ? (new Date(claim.expiresAt).getTime() - new Date(claim.startedAt).getTime()) / 60_000 : 1
-  const pct = Math.max(2, Math.min(100, (left / Math.max(total, 1)) * 100))
+  const total =
+    claim?.expiresAt != null ? (new Date(claim.expiresAt).getTime() - new Date(claim.startedAt).getTime()) / 60_000 : 1
+  const pct = indefinite ? 100 : Math.max(2, Math.min(100, (left / Math.max(total, 1)) * 100))
+  const label = status === 'mine' && !mine && isMember(env, me) ? 'Timmu' : s.label
 
   return (
     <article
@@ -45,7 +48,7 @@ export function EnvCard({ env, me, now, onClaim }: Props) {
           </div>
           <span className={`badge badge-soft ${s.badge} shrink-0 gap-1.5 font-medium`}>
             <span className={`status ${s.dot}`} />
-            {s.label}
+            {label}
           </span>
         </header>
 
@@ -55,10 +58,14 @@ export function EnvCard({ env, me, now, onClaim }: Props) {
               className={`radial-progress shrink-0 bg-base-200 text-[0.7rem] font-semibold ${s.progress}`}
               style={{ '--value': pct, '--size': '4.25rem', '--thickness': '5px' } as CSSProperties}
               role="progressbar"
-              aria-label="Sisa waktu claim"
+              aria-label={indefinite ? 'Claim tanpa batas waktu' : 'Sisa waktu claim'}
               aria-valuenow={Math.round(pct)}
             >
-              <span className="text-base-content">{formatShort(left)}</span>
+              {indefinite ? (
+                <InfinityIcon width={24} height={24} className="text-base-content" />
+              ) : (
+                <span className="text-base-content">{formatShort(left)}</span>
+              )}
             </div>
             <div className="min-w-0 flex-1 space-y-1.5">
               <div className="flex items-center gap-2">
@@ -71,8 +78,22 @@ export function EnvCard({ env, me, now, onClaim }: Props) {
                 <span className="truncate font-mono text-xs">{claim.branch || '—'}</span>
               </div>
               <div className="flex items-center gap-1.5 text-xs text-base-content/60">
-                <ClockIcon width={14} height={14} className="shrink-0" />s/d {clock(claim.expiresAt)}
+                <ClockIcon width={14} height={14} className="shrink-0" />
+                {claim.expiresAt === null ? (
+                  <>
+                    <span className="badge badge-warning badge-soft badge-xs">tanpa batas</span>
+                    sejak {ago(claim.startedAt, now)}
+                  </>
+                ) : (
+                  <>s/d {clock(claim.expiresAt)}</>
+                )}
               </div>
+              {claim.members.length > 0 && (
+                <div className="flex items-center gap-1.5 text-xs text-base-content/60" title="Anggota tim yang juga boleh deploy">
+                  <UsersIcon width={14} height={14} className="shrink-0" />
+                  <span className="truncate">+ @{claim.members.join(', @')}</span>
+                </div>
+              )}
             </div>
           </div>
         ) : (
@@ -119,6 +140,7 @@ export function EnvCard({ env, me, now, onClaim }: Props) {
           )}
           {claim && canManage && (
             <>
+              {!indefinite && (
               <button
                 className="btn btn-sm btn-soft btn-primary"
                 disabled={extend.isPending}
@@ -127,6 +149,7 @@ export function EnvCard({ env, me, now, onClaim }: Props) {
                 {extend.isPending ? <span className="loading loading-spinner loading-xs" /> : <PlusIcon width={16} height={16} />}
                 1 jam
               </button>
+              )}
               <button
                 className="btn btn-sm btn-ghost text-error"
                 disabled={release.isPending}

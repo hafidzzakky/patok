@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useClaim } from '../api/queries'
 import type { Policy } from '../api/types'
-import { formatDuration } from '../lib/time'
-import { BranchIcon, ClockIcon, LockIcon } from './icons'
+import { formatDuration, parseUsernames } from '../lib/time'
+import { AlertIcon, BranchIcon, ClockIcon, InfinityIcon, LockIcon, UsersIcon } from './icons'
 
 const PRESETS = [60, 120, 240, 480]
+/** Sentinel for the "no time limit" choice. */
+const INDEFINITE = -1
 
 interface Props {
   envName: string | null
@@ -18,6 +20,7 @@ export function ClaimDialog({ envName, policy, onClose }: Props) {
   const [minutes, setMinutes] = useState(policy.defaultClaimMinutes)
   const [branch, setBranch] = useState('')
   const [purpose, setPurpose] = useState('')
+  const [members, setMembers] = useState('')
 
   useEffect(() => {
     const d = ref.current
@@ -26,6 +29,7 @@ export function ClaimDialog({ envName, policy, onClose }: Props) {
       setMinutes(policy.defaultClaimMinutes)
       setBranch('')
       setPurpose('')
+      setMembers('')
       claim.reset()
       d.showModal()
     } else if (d.open) {
@@ -37,13 +41,24 @@ export function ClaimDialog({ envName, policy, onClose }: Props) {
   const presets = Array.from(new Set([...PRESETS, policy.defaultClaimMinutes]))
     .filter((m) => m <= policy.maxClaimMinutes)
     .sort((a, b) => a - b)
+  const options = policy.allowIndefinite ? [...presets, INDEFINITE] : presets
+  const indefinite = minutes === INDEFINITE
 
   const until = new Date(Date.now() + minutes * 60_000).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
 
   function submit(e: FormEvent) {
     e.preventDefault()
     if (!envName) return
-    claim.mutate({ name: envName, durationMinutes: minutes, branch, purpose }, { onSuccess: onClose })
+    claim.mutate(
+      {
+        name: envName,
+        ...(indefinite ? { indefinite: true } : { durationMinutes: minutes }),
+        branch,
+        purpose,
+        members: parseUsernames(members),
+      },
+      { onSuccess: onClose },
+    )
   }
 
   return (
@@ -64,21 +79,43 @@ export function ClaimDialog({ envName, policy, onClose }: Props) {
             <ClockIcon width={14} height={14} /> Durasi
           </legend>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-            {presets.map((m) => (
+            {options.map((m) => (
               <button
                 type="button"
                 key={m}
-                className={`btn ${m === minutes ? 'btn-primary' : 'btn-soft'}`}
+                aria-pressed={m === minutes}
+                className={`btn ${m === INDEFINITE ? 'col-span-full' : ''} ${
+                  m === minutes ? (m === INDEFINITE ? 'btn-warning' : 'btn-primary') : 'btn-soft'
+                }`}
                 onClick={() => setMinutes(m)}
               >
-                {formatDuration(m)}
+                {m === INDEFINITE ? (
+                  <>
+                    <InfinityIcon width={18} height={18} /> Tanpa batas waktu
+                  </>
+                ) : (
+                  formatDuration(m)
+                )}
               </button>
             ))}
           </div>
-          <p className="text-xs text-base-content/60">
-            Sampai pukul <span className="font-semibold text-base-content">{until}</span>, lalu dilepas otomatis. Pengingat
-            dikirim ke Teams 30 menit sebelumnya.
-          </p>
+          {indefinite ? (
+            <div role="note" className="alert alert-warning alert-soft mt-1 items-start text-sm">
+              <AlertIcon className="mt-0.5 shrink-0" />
+              <div>
+                <p className="font-medium">Env tidak akan dilepas otomatis.</p>
+                <p>
+                  Cocok untuk tim yang sedang intens di env ini. Lepas sendiri kalau sudah selesai; pengingat dikirim ke Teams
+                  setiap {policy.indefiniteReminderHours} jam. Keperluan wajib diisi.
+                </p>
+              </div>
+            </div>
+          ) : (
+            <p className="text-xs text-base-content/60">
+              Sampai pukul <span className="font-semibold text-base-content">{until}</span>, lalu dilepas otomatis. Pengingat
+              dikirim ke Teams 30 menit sebelumnya.
+            </p>
+          )}
         </fieldset>
 
         <fieldset className="fieldset">
@@ -94,14 +131,34 @@ export function ClaimDialog({ envName, policy, onClose }: Props) {
         </fieldset>
 
         <fieldset className="fieldset">
-          <legend className="fieldset-legend">Keperluan</legend>
+          <legend className="fieldset-legend">
+            Keperluan {indefinite && <span className="text-warning">*</span>}
+          </legend>
           <input
             className="input w-full"
+            required={indefinite}
             value={purpose}
             onChange={(e) => setPurpose(e.target.value)}
-            placeholder="QA bareng tim payment"
+            placeholder={indefinite ? 'Integrasi payment gateway, sprint 24' : 'QA bareng tim payment'}
           />
-          <p className="text-xs text-base-content/60">Opsional, tapi membantu tim tahu kapan env akan kosong.</p>
+          <p className="text-xs text-base-content/60">
+            {indefinite ? 'Wajib, supaya tim lain tahu kenapa env ditahan.' : 'Opsional, tapi membantu tim tahu kapan env akan kosong.'}
+          </p>
+        </fieldset>
+
+        <fieldset className="fieldset">
+          <legend className="fieldset-legend">
+            <UsersIcon width={14} height={14} /> Anggota tim
+          </legend>
+          <input
+            className="input w-full"
+            value={members}
+            onChange={(e) => setMembers(e.target.value)}
+            placeholder="budi, citra"
+          />
+          <p className="text-xs text-base-content/60">
+            Username GitLab yang juga boleh deploy ke env ini selama kamu pegang. Pisahkan dengan koma.
+          </p>
         </fieldset>
 
         {claim.error && (

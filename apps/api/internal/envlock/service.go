@@ -20,7 +20,13 @@ type Policy struct {
 	MaxClaim          time.Duration
 	MaxClaimsPerGroup int
 	ReminderBefore    time.Duration
+	// AllowIndefinite permits claims without a time limit. They are never auto-released;
+	// the holder gets a Teams reminder every IndefiniteReminder instead.
+	AllowIndefinite    bool
+	IndefiniteReminder time.Duration
 }
+
+const maxMembers = 20
 
 // Notifier receives events after they are committed. Implementations must not block for long.
 type Notifier interface {
@@ -58,11 +64,11 @@ func (s *Service) ListGroups(ctx context.Context) ([]Group, error) {
 
 const envSelect = `
 SELECT e.id, e.name, g.slug, g.name, e.namespace, e.url, e.description, e.active,
-       c.id, c.username, c.branch, c.purpose, c.source, c.started_at, c.expires_at,
+       c.id, c.username, c.branch, c.purpose, c.source, c.started_at, c.expires_at, c.members,
        d.id, d.username, d.ref, d.sha, d.project, d.pipeline_url, d.status, d.forced, d.deployed_at
 FROM environments e
 JOIN groups g ON g.id = e.group_id
-LEFT JOIN claims c ON c.environment_id = e.id AND c.released_at IS NULL AND c.expires_at > $1
+LEFT JOIN claims c ON c.environment_id = e.id AND c.released_at IS NULL AND (c.expires_at IS NULL OR c.expires_at > $1)
 LEFT JOIN LATERAL (
     SELECT * FROM deployments WHERE environment_id = e.id ORDER BY deployed_at DESC, id DESC LIMIT 1
 ) d ON true`
@@ -73,20 +79,22 @@ func scanEnv(r pgx.CollectableRow) (Environment, error) {
 		cID                                  *int64
 		cUser, cBranch, cPurpose, cSource    *string
 		cStart, cExp                         *time.Time
+		cMembers                             []string
 		dID                                  *int64
 		dUser, dRef, dSHA, dProj, dPipe, dSt *string
 		dForced                              *bool
 		dAt                                  *time.Time
 	)
 	err := r.Scan(&e.ID, &e.Name, &e.Group, &e.GroupName, &e.Namespace, &e.URL, &e.Description, &e.Active,
-		&cID, &cUser, &cBranch, &cPurpose, &cSource, &cStart, &cExp,
+		&cID, &cUser, &cBranch, &cPurpose, &cSource, &cStart, &cExp, &cMembers,
 		&dID, &dUser, &dRef, &dSHA, &dProj, &dPipe, &dSt, &dForced, &dAt)
 	if err != nil {
 		return e, err
 	}
 	if cID != nil {
 		e.Claim = &Claim{ID: *cID, Username: *cUser, Branch: *cBranch, Purpose: *cPurpose,
-			Source: *cSource, StartedAt: *cStart, ExpiresAt: *cExp}
+			Source: *cSource, StartedAt: *cStart, ExpiresAt: cExp, Members: cMembers}
+		e.Claim.normalize()
 	}
 	if dID != nil {
 		e.LastDeployment = &Deployment{ID: *dID, Username: *dUser, Ref: *dRef, SHA: *dSHA, Project: *dProj,
@@ -125,7 +133,7 @@ func (s *Service) History(ctx context.Context, name string, limit int) (*History
 	h := &History{Claims: []Claim{}, Deployments: []Deployment{}}
 
 	rows, err := s.db.Query(ctx, `
-		SELECT id, username, branch, purpose, source, started_at, expires_at, released_at, release_reason
+		SELECT id, username, branch, purpose, source, started_at, expires_at, released_at, release_reason, members
 		FROM claims WHERE environment_id = $1 ORDER BY started_at DESC, id DESC LIMIT $2`, env.ID, limit)
 	if err != nil {
 		return nil, err
@@ -133,7 +141,8 @@ func (s *Service) History(ctx context.Context, name string, limit int) (*History
 	if h.Claims, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (Claim, error) {
 		var c Claim
 		err := r.Scan(&c.ID, &c.Username, &c.Branch, &c.Purpose, &c.Source, &c.StartedAt, &c.ExpiresAt,
-			&c.ReleasedAt, &c.ReleaseReason)
+			&c.ReleasedAt, &c.ReleaseReason, &c.Members)
+		c.normalize()
 		return c, err
 	}); err != nil {
 		return nil, err
@@ -158,10 +167,37 @@ func (s *Service) History(ctx context.Context, name string, limit int) (*History
 // ---------------------------------------------------------------- claim lifecycle
 
 type ClaimInput struct {
-	Duration time.Duration
-	Branch   string
-	Purpose  string
-	Source   string // web | ci
+	Duration   time.Duration
+	Indefinite bool // no time limit; requires Policy.AllowIndefinite and a purpose
+	Branch     string
+	Purpose    string
+	Members    []string
+	Source     string // web | ci
+}
+
+var usernameRe = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
+
+// cleanMembers trims, validates and de-duplicates member usernames, dropping the holder.
+func cleanMembers(holder string, in []string) ([]string, error) {
+	out := []string{}
+	seen := map[string]bool{strings.ToLower(holder): true}
+	for _, m := range in {
+		m = strings.TrimPrefix(strings.TrimSpace(m), "@")
+		if m == "" {
+			continue
+		}
+		if !usernameRe.MatchString(m) {
+			return nil, errInvalid("username anggota tidak valid: %q", m)
+		}
+		if k := strings.ToLower(m); !seen[k] {
+			seen[k] = true
+			out = append(out, m)
+		}
+	}
+	if len(out) > maxMembers {
+		return nil, errInvalid("maksimal %d anggota", maxMembers)
+	}
+	return out, nil
 }
 
 // lockedEnv is an environment row locked FOR UPDATE inside a transaction, so that
@@ -196,12 +232,13 @@ func (s *Service) openClaim(ctx context.Context, tx pgx.Tx, envID int, now time.
 	}
 	var c Claim
 	err := tx.QueryRow(ctx, `
-		SELECT id, username, branch, purpose, source, started_at, expires_at
+		SELECT id, username, branch, purpose, source, started_at, expires_at, members
 		FROM claims WHERE environment_id = $1 AND released_at IS NULL`, envID).
-		Scan(&c.ID, &c.Username, &c.Branch, &c.Purpose, &c.Source, &c.StartedAt, &c.ExpiresAt)
+		Scan(&c.ID, &c.Username, &c.Branch, &c.Purpose, &c.Source, &c.StartedAt, &c.ExpiresAt, &c.Members)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
+	c.normalize()
 	return &c, err
 }
 
@@ -219,7 +256,19 @@ func (s *Service) checkDuration(d time.Duration) (time.Duration, error) {
 }
 
 func (s *Service) Claim(ctx context.Context, actor, envName string, in ClaimInput) (*Claim, error) {
-	dur, err := s.checkDuration(in.Duration)
+	var dur time.Duration
+	var err error
+	if in.Indefinite {
+		if !s.policy.AllowIndefinite {
+			return nil, errForbidden("claim tanpa batas waktu dinonaktifkan oleh admin")
+		}
+		if strings.TrimSpace(in.Purpose) == "" {
+			return nil, errInvalid("claim tanpa batas waktu wajib mengisi keperluan, supaya tim tahu kenapa env ditahan")
+		}
+	} else if dur, err = s.checkDuration(in.Duration); err != nil {
+		return nil, err
+	}
+	members, err := cleanMembers(actor, in.Members)
 	if err != nil {
 		return nil, err
 	}
@@ -254,7 +303,7 @@ func (s *Service) Claim(ctx context.Context, actor, envName string, in ClaimInpu
 		if err := tx.QueryRow(ctx, `
 			SELECT count(*) FROM claims c JOIN environments e ON e.id = c.environment_id
 			WHERE e.group_id = $1 AND lower(c.username) = lower($2)
-			  AND c.released_at IS NULL AND c.expires_at > $3`, env.GroupID, actor, now).Scan(&held); err != nil {
+			  AND c.released_at IS NULL AND (c.expires_at IS NULL OR c.expires_at > $3)`, env.GroupID, actor, now).Scan(&held); err != nil {
 			return err
 		}
 		if held >= s.policy.MaxClaimsPerGroup {
@@ -264,19 +313,29 @@ func (s *Service) Claim(ctx context.Context, actor, envName string, in ClaimInpu
 		}
 
 		claim = &Claim{Username: actor, Branch: strings.TrimSpace(in.Branch), Purpose: strings.TrimSpace(in.Purpose),
-			Source: in.Source, StartedAt: now, ExpiresAt: now.Add(dur)}
+			Source: in.Source, StartedAt: now, Members: members}
+		if !in.Indefinite {
+			exp := now.Add(dur)
+			claim.ExpiresAt = &exp
+		}
+		claim.normalize()
 		err = tx.QueryRow(ctx, `
-			INSERT INTO claims (environment_id, username, branch, purpose, source, started_at, expires_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
-			env.ID, claim.Username, claim.Branch, claim.Purpose, claim.Source, claim.StartedAt, claim.ExpiresAt).Scan(&claim.ID)
+			INSERT INTO claims (environment_id, username, branch, purpose, source, started_at, expires_at, members)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+			env.ID, claim.Username, claim.Branch, claim.Purpose, claim.Source, claim.StartedAt, claim.ExpiresAt,
+			claim.Members).Scan(&claim.ID)
 		if isUniqueViolation(err) {
 			return &Error{Status: http.StatusConflict, Code: "env_held", Message: env.Name + " baru saja di-claim orang lain"}
 		}
 		if err != nil {
 			return err
 		}
-		return audit(ctx, tx, actor, "claim", env.Name, fmt.Sprintf("until=%s branch=%s source=%s",
-			claim.ExpiresAt.Format(time.RFC3339), claim.Branch, claim.Source))
+		until := "indefinite"
+		if claim.ExpiresAt != nil {
+			until = claim.ExpiresAt.Format(time.RFC3339)
+		}
+		return audit(ctx, tx, actor, "claim", env.Name, fmt.Sprintf("until=%s branch=%s source=%s members=%s",
+			until, claim.Branch, claim.Source, strings.Join(claim.Members, ",")))
 	})
 	if err != nil {
 		return nil, err
@@ -308,6 +367,9 @@ func (s *Service) Extend(ctx context.Context, actor, envName string, d time.Dura
 		if !strings.EqualFold(cur.Username, actor) && !isAdmin {
 			return errForbidden("%s dipegang @%s, bukan kamu", env.Name, cur.Username)
 		}
+		if cur.ExpiresAt == nil {
+			return errInvalid("claim %s tanpa batas waktu, tidak perlu di-extend", env.Name)
+		}
 		newExp := cur.ExpiresAt.Add(dur)
 		if limit := now.Add(s.policy.MaxClaim); newExp.After(limit) {
 			newExp = limit
@@ -315,7 +377,7 @@ func (s *Service) Extend(ctx context.Context, actor, envName string, d time.Dura
 		if _, err := tx.Exec(ctx, `UPDATE claims SET expires_at = $2, reminded_at = NULL WHERE id = $1`, cur.ID, newExp); err != nil {
 			return err
 		}
-		cur.ExpiresAt = newExp
+		cur.ExpiresAt = &newExp
 		claim = cur
 		return audit(ctx, tx, actor, "extend", env.Name, "until="+newExp.Format(time.RFC3339))
 	})
@@ -395,10 +457,12 @@ func (s *Service) CICheck(ctx context.Context, in CICheckInput, isAdmin func(str
 		return nil, errForbidden("%s sedang dinonaktifkan", env.Name)
 	}
 	if c := env.Claim; c != nil {
-		if strings.EqualFold(c.Username, in.User) {
-			return &CICheckResult{Allowed: true, Action: "owned", Claim: c,
-				Message: fmt.Sprintf("%s dipegang @%s sampai %s, lanjut deploy", env.Name, c.Username,
-					c.ExpiresAt.Local().Format("15:04"))}, nil
+		if c.CanDeploy(in.User) {
+			msg := fmt.Sprintf("%s dipegang @%s %s, lanjut deploy", env.Name, c.Username, c.Until())
+			if !strings.EqualFold(c.Username, in.User) {
+				msg = fmt.Sprintf("@%s anggota tim di claim @%s pada %s, lanjut deploy", in.User, c.Username, env.Name)
+			}
+			return &CICheckResult{Allowed: true, Action: "owned", Claim: c, Message: msg}, nil
 		}
 		if !in.Force {
 			return nil, errHeld(env.Name, c)
@@ -421,8 +485,7 @@ func (s *Service) CICheck(ctx context.Context, in CICheckInput, isAdmin func(str
 		return nil, err
 	}
 	return &CICheckResult{Allowed: true, Action: "auto_claimed", Claim: claim,
-		Message: fmt.Sprintf("%s kosong, otomatis di-claim untuk @%s sampai %s", env.Name, in.User,
-			claim.ExpiresAt.Local().Format("15:04"))}, nil
+		Message: fmt.Sprintf("%s kosong, otomatis di-claim untuk @%s %s", env.Name, in.User, claim.Until())}, nil
 }
 
 type DeploymentInput struct {
@@ -513,7 +576,66 @@ func (s *Service) Sweep(ctx context.Context) error {
 		c := h.claim
 		s.emit(h.webhook, Event{Kind: EventExpiring, Env: h.env, Actor: c.Username, Claim: &c})
 	}
+
+	if s.policy.IndefiniteReminder <= 0 {
+		return nil
+	}
+	rows, err = s.db.Query(ctx, `
+		UPDATE claims c SET reminded_at = $1
+		FROM environments e JOIN groups g ON g.id = e.group_id
+		WHERE e.id = c.environment_id AND c.released_at IS NULL AND c.expires_at IS NULL
+		  AND COALESCE(c.reminded_at, c.started_at) <= $2
+		RETURNING e.name, g.teams_webhook_url, c.username, c.branch, c.started_at, c.purpose`,
+		now, now.Add(-s.policy.IndefiniteReminder))
+	if err != nil {
+		return err
+	}
+	stillHeld, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (hit, error) {
+		var h hit
+		err := r.Scan(&h.env, &h.webhook, &h.claim.Username, &h.claim.Branch, &h.claim.StartedAt, &h.claim.Purpose)
+		return h, err
+	})
+	if err != nil {
+		return err
+	}
+	for _, h := range stillHeld {
+		c := h.claim
+		c.normalize()
+		s.emit(h.webhook, Event{Kind: EventStillHeld, Env: h.env, Actor: c.Username, Claim: &c})
+	}
 	return nil
+}
+
+// UpdateMembers replaces the member list of the actor's claim on env (holder or admin only).
+func (s *Service) UpdateMembers(ctx context.Context, actor, envName string, members []string, isAdmin bool) (*Claim, error) {
+	var claim *Claim
+	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		env, err := s.lockEnv(ctx, tx, envName)
+		if err != nil {
+			return err
+		}
+		cur, err := s.openClaim(ctx, tx, env.ID, s.Now())
+		if err != nil {
+			return err
+		}
+		if cur == nil {
+			return &Error{Status: http.StatusConflict, Code: "not_held", Message: env.Name + " tidak sedang di-claim"}
+		}
+		if !strings.EqualFold(cur.Username, actor) && !isAdmin {
+			return errForbidden("hanya @%s atau admin yang bisa mengubah anggota", cur.Username)
+		}
+		clean, err := cleanMembers(cur.Username, members)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE claims SET members = $2 WHERE id = $1`, cur.ID, clean); err != nil {
+			return err
+		}
+		cur.Members = clean
+		claim = cur
+		return audit(ctx, tx, actor, "update_members", env.Name, strings.Join(clean, ","))
+	})
+	return claim, err
 }
 
 func (s *Service) RunSweeper(ctx context.Context, every time.Duration) {

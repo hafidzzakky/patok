@@ -34,6 +34,11 @@ type Config struct {
 	MaxClaimsPerGroup int
 	ReminderBefore    time.Duration
 
+	// AllowIndefinite enables claims without a time limit; IndefiniteReminder is how
+	// often their holder is reminded in Teams.
+	AllowIndefinite    bool
+	IndefiniteReminder time.Duration
+
 	// TeamsWebhookURL is the fallback Teams Workflows webhook used when a group has none.
 	TeamsWebhookURL string
 }
@@ -66,6 +71,18 @@ func Load() (*Config, error) {
 	}
 	if c.MaxClaimsPerGroup, err = intEnv("MAX_CLAIMS_PER_USER_PER_GROUP", 2); err != nil {
 		return nil, err
+	}
+	hours, err := intEnv("INDEFINITE_REMINDER_HOURS", 24)
+	if err != nil {
+		return nil, err
+	}
+	c.IndefiniteReminder = time.Duration(hours) * time.Hour
+	switch v := strings.ToLower(env("ALLOW_INDEFINITE_CLAIMS", "true")); v {
+	case "true", "1", "yes":
+		c.AllowIndefinite = true
+	case "false", "0", "no":
+	default:
+		return nil, fmt.Errorf("ALLOW_INDEFINITE_CLAIMS must be true or false, got %q", v)
 	}
 
 	switch c.AuthMode {
