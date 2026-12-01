@@ -62,9 +62,12 @@ export function Segmented<T extends string>({ options, value, onChange, label, c
           role="tab"
           aria-selected={o.value === value}
           title={o.title}
-          onClick={() => onChange(o.value)}
-          className={`relative z-10 flex h-8 items-center justify-center gap-2 rounded-[calc(var(--radius-field)-2px)] px-3 text-sm transition-colors duration-150 ${
-            fill ? 'flex-1 px-1' : ''
+          onClick={(e) => {
+            onChange(o.value)
+            e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' })
+          }}
+          className={`relative z-10 flex h-8 shrink-0 items-center justify-center rounded-[calc(var(--radius-field)-2px)] whitespace-nowrap text-sm transition-colors duration-150 ${
+            fill ? 'min-w-0 flex-1 basis-0 gap-1.5 px-2' : 'gap-2 px-3'
           } ${o.value === value ? 'font-medium text-base-content' : 'text-base-content/60 hover:text-base-content'}`}
         >
           {o.label}
