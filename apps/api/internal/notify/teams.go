@@ -24,7 +24,20 @@ func NewTeams(dashboardURL string) *Teams {
 	return &Teams{DashboardURL: dashboardURL, Client: &http.Client{Timeout: 10 * time.Second}}
 }
 
+// LogWebhook is a special TEAMS_WEBHOOK_URL value for local development: instead of posting to
+// Teams, each notification is written to the server log.
+const LogWebhook = "log"
+
 func (t *Teams) Notify(ctx context.Context, webhookURL string, ev patok.Event) {
+	if webhookURL == LogWebhook {
+		title, _, facts := describe(ev)
+		args := []any{"event", string(ev.Kind), "env", ev.Env}
+		for _, f := range facts {
+			args = append(args, f["title"], f["value"])
+		}
+		slog.Info("teams (dev log): "+title, args...)
+		return
+	}
 	body, err := json.Marshal(t.message(ev))
 	if err != nil {
 		slog.Error("teams: marshal", "err", err)

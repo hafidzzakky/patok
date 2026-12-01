@@ -256,6 +256,7 @@ Semua warna diatur di satu file: [`apps/web/src/theme/theme.css`](apps/web/src/t
 ```
 apps/api/              Go 1.24 + Fiber v2 + pgx (Postgres); module github.com/hafidzzakky/patok/apps/api
   cmd/server/          entrypoint
+  cmd/devseed/         data contoh untuk dev mode
   internal/patok/      logika domain: claim, extend, release, CI check, sweeper (+ integration test)
   internal/auth/       GitLab OAuth, session cookie (JWT), CI token, CSRF guard
   internal/httpapi/    route HTTP
@@ -269,38 +270,62 @@ ci/patok.yml           template GitLab CI untuk di-include repo aplikasi
 ci/envlock.yml         jembatan untuk repo yang masih memakai nama lama
 deploy/k8s/patok.yaml  contoh manifest Kubernetes
 Dockerfile             satu image: API sekaligus menyajikan web
+Makefile, scripts/     dev mode: make dev, simulasi deploy, GitLab tiruan
 ```
 
-## Menjalankan secara lokal
+## Menjalankan secara lokal (dev mode)
+
+Dev mode menjalankan Patok di laptop **tanpa Kubernetes, GitLab, maupun Teams**:
+- **Login** cukup mengetik username, atau memakai GitLab tiruan.
+- **Notifikasi Teams** ditulis ke log terminal.
+- **Pipeline** disimulasikan dengan satu perintah.
+
+**Yang perlu terpasang:** Go 1.24+, Node 22+ dengan pnpm (`corepack enable`), Docker (untuk Postgres), dan `make`.
 
 ```bash
 git clone https://github.com/hafidzzakky/patok.git
 cd patok
-docker compose up -d                       # Postgres di :5432
-
-# API (mode dev: login cukup dengan username, tanpa GitLab)
-cd apps/api
-AUTH_MODE=dev CI_TOKEN=dev-ci-token ADMIN_USERS=andi TZ=Asia/Jakarta go run ./cmd/server
-
-# Web (terminal lain), proxy /api & /auth ke :8080
-cd apps/web
-pnpm install
-pnpm dev                                   # http://localhost:5173
+make dev
 ```
 
-Menjalankan test (butuh Postgres):
+Lalu buka **http://localhost:5173** dan masuk dengan username apa saja, misalnya `andi`. Username `lead` dan `andi` otomatis jadi admin, jadi halaman Admin juga bisa dicoba. Tekan **Ctrl+C** untuk berhenti.
+
+`make dev` melakukan semua ini:
+1. Menyalakan Postgres lewat `docker compose` (port 5432).
+2. Mengisi **data contoh**: beberapa env sedang dipakai (citra, dimas, budi, lead), satu claim tanpa batas waktu dengan anggota tim (eka + fajar, gita), dan riwayat deploy. Langkah ini hanya berjalan kalau database masih kosong.
+3. Menjalankan API di :8080 (`AUTH_MODE=dev`, `TEAMS_WEBHOOK_URL=log`) dan web Vite di :5173 dengan hot reload.
+
+### Perintah lain
+
+| Perintah | Kegunaan |
+|---|---|
+| `make dev-oauth` | Seperti `make dev`, tapi login lewat tombol **Masuk dengan GitLab** yang asli, terhubung ke GitLab tiruan di :9999 (pilih username di halamannya). Cocok untuk mencoba alur OAuth. |
+| `make deploy ENV=dev-003 AS=andi` | Simulasi job deploy GitLab: cek ke Patok, "deploy", lalu catat hasilnya, sama seperti `ci/patok.yml`. Tambahkan `ARGS=--fail` untuk deploy gagal, atau `ARGS=--force` untuk force deploy (harus admin, mis. `AS=lead`). |
+| `make reset-db` | Hapus semua data lokal lalu isi ulang data contoh. |
+| `make seed` | Isi data contoh saja (kalau database kosong). |
+| `make test` | Jalankan integration test backend (otomatis membuat database `patok_test`). |
+| `make db-stop` | Matikan container Postgres (data tetap tersimpan). |
+| `make build` | Build web dan binary API ke `bin/patok`. |
+
+Contoh yang bisa langsung dicoba setelah `make dev`:
 
 ```bash
-cd apps/api
-TEST_DATABASE_URL='postgres://patok:patok@localhost:5432/patok_test?sslmode=disable' go test -p 1 ./...
+make deploy ENV=dev-003 AS=andi            # env kosong → otomatis di-claim untuk andi, deploy lanjut
+make deploy ENV=dev-001 AS=andi            # dev-001 milik citra → ditolak (409)
+make deploy ENV=dev-eva-002 AS=gita        # gita anggota tim claim eka → boleh deploy
+make deploy ENV=dev-001 AS=lead ARGS=--force   # admin force deploy, diumumkan di "Teams" (log)
 ```
 
-Simulasi pipeline:
+Notifikasi yang biasanya dikirim ke Teams muncul di terminal `make dev`, mis. `teams (dev log): 🔒 dev-003 di-claim oleh @andi`.
 
-```bash
-curl -H 'Authorization: Bearer dev-ci-token' -H 'Content-Type: application/json' \
-  localhost:8080/ci/check -d '{"env":"dev-001","user":"budi","ref":"feat/x"}'
-```
+### Kalau port atau Postgres-nya berbeda
+
+- **Port 5432 sudah dipakai:** `PATOK_PG_PORT=5433 make dev`.
+- **Pakai Postgres sendiri tanpa Docker:** `DATABASE_URL='postgres://user:pass@localhost:5432/patok?sslmode=disable' make dev`.
+- **Port API atau web lain:** `API_PORT=8081 WEB_PORT=5174 make dev`.
+- **Admin lain:** `ADMIN_USERS=hafidz,lead make dev`.
+
+Dev mode (`AUTH_MODE=dev`) dan GitLab tiruan hanya untuk laptop sendiri: siapa pun bisa masuk sebagai siapa saja. Jangan dipakai di server bersama.
 
 ## Konfigurasi API
 
@@ -314,7 +339,7 @@ curl -H 'Authorization: Bearer dev-ci-token' -H 'Content-Type: application/json'
 | `SESSION_SECRET` | — | String acak panjang (`openssl rand -hex 32`) |
 | `CI_TOKEN` | — | Token yang dikirim pipeline; simpan juga sebagai `PATOK_TOKEN` di GitLab |
 | `ADMIN_USERS` | — | Username GitLab dipisah koma; boleh force deploy, lepas paksa, kelola env |
-| `TEAMS_WEBHOOK_URL` | — | Webhook default; tiap group bisa punya webhook sendiri (halaman Admin) |
+| `TEAMS_WEBHOOK_URL` | — | Webhook default; tiap group bisa punya webhook sendiri (halaman Admin). Isi `log` untuk menulis notifikasi ke log server (dev mode) |
 | `DEFAULT_CLAIM_MINUTES` / `MAX_CLAIM_MINUTES` | `240` / `720` | |
 | `MAX_CLAIMS_PER_USER_PER_GROUP` | `2` | |
 | `REMINDER_BEFORE_MINUTES` | `30` | |
