@@ -24,10 +24,10 @@ export const isMember = (env: Environment, me: User) =>
  * Status → daisyUI semantic color, shown as a dot and a word (no pills, no colored bars).
  * Full class names are spelled out so Tailwind's scanner keeps them; colors live in theme/theme.css.
  */
-export const STATUS: Record<EnvStatus, { label: string; text: string; dot: string }> = {
-  free: { label: 'Kosong', text: 'text-success', dot: 'bg-success' },
-  mine: { label: 'Punyamu', text: 'text-primary', dot: 'bg-primary' },
-  held: { label: 'Dipakai', text: 'text-error', dot: 'bg-error' },
-  expiring: { label: 'Hampir habis', text: 'text-warning', dot: 'bg-warning' },
-  inactive: { label: 'Nonaktif', text: 'text-base-content/50', dot: 'bg-base-content/30' },
+export const STATUS: Record<EnvStatus, { label: string; text: string; dot: string; flash: string }> = {
+  free: { label: 'Kosong', text: 'text-success', dot: 'bg-success', flash: 'var(--color-success)' },
+  mine: { label: 'Punyamu', text: 'text-primary', dot: 'bg-primary', flash: 'var(--color-primary)' },
+  held: { label: 'Dipakai', text: 'text-error', dot: 'bg-error', flash: 'var(--color-error)' },
+  expiring: { label: 'Hampir habis', text: 'text-warning', dot: 'bg-warning', flash: 'var(--color-warning)' },
+  inactive: { label: 'Nonaktif', text: 'text-base-content/50', dot: 'bg-base-content/30', flash: 'var(--color-base-content)' },
 }

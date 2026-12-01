@@ -1,11 +1,13 @@
-import type { ReactNode } from 'react'
+import type { CSSProperties, ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { useExtend, useRelease } from '../api/queries'
 import type { Environment, User } from '../api/types'
 import { ago, clock, formatDuration, remaining } from '../lib/time'
 import { Avatar } from './Avatar'
-import { BranchIcon, ClockIcon, ExternalIcon, RocketIcon, UsersIcon } from './icons'
-import { envStatus, isMember, isMine } from './status'
+import { useChanged } from '../lib/motion'
+import { BranchIcon, ClockIcon, ExternalIcon, LockIcon, PlusIcon, RocketIcon, UnlockIcon, UsersIcon } from './icons'
+import { envStatus, isMember, isMine, STATUS } from './status'
+import { useToast } from './Toast'
 import { StatusLabel } from './StatusLabel'
 import { Truncate } from './Truncate'
 
@@ -37,12 +39,16 @@ export function EnvCard({ env, me, now, onClaim }: Props) {
   const indefinite = !!claim && claim.expiresAt === null
   const label = status === 'mine' && !mine && isMember(env, me) ? 'Timmu' : undefined
   const deploy = env.lastDeployment
+  const toast = useToast()
+  // Flash once when the holder changes (claimed, released, or a teammate's change arriving by refetch).
+  const flash = useChanged(`${claim?.id ?? 'free'}:${env.active}`)
 
   return (
     <article
-      className={`card h-full min-w-0 border border-base-300 bg-base-100 transition duration-150 hover:-translate-y-0.5 hover:border-base-content/20 ${
-        status === 'inactive' ? 'opacity-60' : ''
+      className={`card-lift card h-full min-w-0 border border-base-300 bg-base-100 ${status === 'inactive' ? 'opacity-60' : ''} ${
+        flash ? 'state-flash' : ''
       }`}
+      style={{ '--flash': STATUS[status].flash } as CSSProperties}
     >
       <div className="card-body gap-0 p-5">
         <header className="flex min-w-0 items-start justify-between gap-3">
@@ -61,7 +67,7 @@ export function EnvCard({ env, me, now, onClaim }: Props) {
           <StatusLabel status={status} label={label} />
         </header>
 
-        <div className="mt-4 flex min-h-[7.5rem] flex-col gap-2.5">
+        <div key={claim?.id ?? 'free'} className="swap-in mt-4 flex min-h-[7.5rem] flex-col gap-2.5">
           {claim ? (
             <>
               <div className="flex min-w-0 items-center gap-2.5">
@@ -95,9 +101,15 @@ export function EnvCard({ env, me, now, onClaim }: Props) {
               )}
             </>
           ) : (
-            <p className="my-auto text-sm text-base-content/60">
+            <div className="my-auto flex items-center gap-3 text-sm text-base-content/60">
+              <span
+                className={`grid size-9 place-items-center rounded-full ${env.active ? 'bg-success/12 text-success' : 'bg-base-200'}`}
+                aria-hidden
+              >
+                {env.active ? <UnlockIcon width={17} height={17} /> : <LockIcon width={17} height={17} />}
+              </span>
               {env.active ? 'Kosong, siap dipakai.' : 'Dinonaktifkan admin.'}
-            </p>
+            </div>
           )}
         </div>
 
@@ -123,7 +135,8 @@ export function EnvCard({ env, me, now, onClaim }: Props) {
 
         <div className="mt-4 flex items-center gap-2">
           {!claim && env.active && (
-            <button className="btn btn-primary btn-sm" onClick={() => onClaim(env.name)}>
+            <button className="btn btn-primary h-11 flex-1 text-[15px]" onClick={() => onClaim(env.name)}>
+              <LockIcon width={17} height={17} className="btn-nudge" />
               Claim
             </button>
           )}
@@ -131,38 +144,49 @@ export function EnvCard({ env, me, now, onClaim }: Props) {
             <>
               {!indefinite && (
                 <button
-                  className="btn btn-sm btn-outline border-base-300 font-medium hover:border-base-content/30 hover:bg-base-200 hover:text-base-content"
+                  className="btn h-11 flex-1 border-base-300 bg-base-100 font-medium hover:border-base-content/30 hover:bg-base-200"
                   disabled={extend.isPending}
-                  onClick={() => extend.mutate({ name: env.name, durationMinutes: 60 })}
+                  onClick={() =>
+                    extend.mutate(
+                      { name: env.name, durationMinutes: 60 },
+                      { onSuccess: (c) => toast(`${env.name} diperpanjang sampai ${clock(c.expiresAt!)}`) },
+                    )
+                  }
                 >
-                  {extend.isPending && <span className="loading loading-spinner loading-xs" />}
-                  Tambah 1 jam
+                  {extend.isPending ? (
+                    <span className="loading loading-spinner loading-xs" />
+                  ) : (
+                    <PlusIcon width={16} height={16} className="btn-nudge" />
+                  )}
+                  1 jam
                 </button>
               )}
               <button
-                className="btn btn-ghost btn-sm text-error"
+                className="btn btn-ghost h-11 flex-1 text-error hover:bg-error/10"
                 disabled={release.isPending}
                 onClick={() => {
                   const msg = mine
                     ? `Lepas ${env.name}?`
                     : `Lepas paksa ${env.name} milik @${claim.username}? Tindakan ini tercatat di audit log.`
-                  if (confirm(msg)) release.mutate({ name: env.name })
+                  if (confirm(msg))
+                    release.mutate({ name: env.name }, { onSuccess: () => toast(`${env.name} dilepas, sekarang kosong`) })
                 }}
               >
+                {release.isPending && <span className="loading loading-spinner loading-xs" />}
                 {mine ? 'Lepas' : 'Lepas paksa'}
               </button>
             </>
           )}
           {env.url && (
             <a
-              className="btn btn-ghost btn-sm btn-square ml-auto"
+              className={`btn btn-ghost btn-square h-11 w-11 shrink-0 ${!claim || canManage ? '' : 'ml-auto'}`}
               href={env.url}
               target="_blank"
               rel="noreferrer"
               title={`Buka ${env.url}`}
               aria-label={`Buka aplikasi ${env.name}`}
             >
-              <ExternalIcon width={16} height={16} />
+              <ExternalIcon width={17} height={17} className="btn-nudge" />
             </a>
           )}
         </div>

@@ -1,10 +1,12 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type CSSProperties } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useEnvironments, useGroups } from '../api/queries'
 import type { Me } from '../api/types'
 import { ClaimDialog } from '../components/ClaimDialog'
 import { EnvCard } from '../components/EnvCard'
 import { SearchIcon } from '../components/icons'
+import { Segmented } from '../components/Segmented'
+import { useCountTo } from '../lib/motion'
 import { envStatus, isMember, isMine, STATUS, type EnvStatus } from '../components/status'
 import { useNow } from '../lib/time'
 
@@ -88,46 +90,43 @@ export function Dashboard({ me }: { me: Me }) {
   return (
     <div className="space-y-8">
       <div className="flex flex-wrap items-end justify-between gap-x-8 gap-y-6">
-        <div className="min-w-0">
+        <div className="enter min-w-0">
           <h1 className="text-2xl font-semibold tracking-tight sm:text-[28px]">Environment dev</h1>
           <p className="mt-1 text-base-content/60">
             Claim env sebelum deploy. Pipeline menolak deploy ke env milik orang lain.
           </p>
         </div>
         <dl className="grid w-full grid-cols-2 gap-x-8 gap-y-4 sm:w-auto sm:grid-cols-4">
-          {summary.map((s) => (
-            <div key={s.label} className="min-w-0">
-              <dt className="flex items-center gap-1.5 text-[13px] text-base-content/60">
-                <span className={`size-2 rounded-full ${s.dot}`} aria-hidden />
-                {s.label}
-              </dt>
-              <dd className="tabular mt-0.5 text-2xl font-semibold">
-                {s.value}
-                {s.of !== undefined && <span className="text-base font-normal text-base-content/40"> / {s.of}</span>}
-              </dd>
-            </div>
+          {summary.map((s, i) => (
+            <Stat key={s.label} index={i + 1} {...s} />
           ))}
         </dl>
       </div>
 
-      <div className="flex flex-wrap items-center gap-3 border-b border-base-300 pb-4">
-        <div role="tablist" aria-label="Group" className="flex gap-1 rounded-field bg-base-300/60 p-1">
-          <GroupTab active={!group} onClick={() => setParam('group', '')}>
-            Semua
-          </GroupTab>
-          {groups.data?.map((g) => {
-            const list = envs.data!.filter((e) => e.group === g.slug && e.active)
-            const free = list.filter((e) => !e.claim).length
-            return (
-              <GroupTab key={g.slug} active={group === g.slug} onClick={() => setParam('group', g.slug)}>
-                {g.name}
-                <span className="tabular text-base-content/50">
-                  {free}/{list.length}
-                </span>
-              </GroupTab>
-            )
-          })}
-        </div>
+      <div className="enter flex flex-wrap items-center gap-3 border-b border-base-300 pb-4" style={{ '--i': 2 } as CSSProperties}>
+        <Segmented
+          label="Group"
+          value={group}
+          onChange={(v) => setParam('group', v)}
+          options={[
+            { value: '', label: 'Semua' },
+            ...(groups.data ?? []).map((g) => {
+              const list = envs.data!.filter((e) => e.group === g.slug && e.active)
+              const free = list.filter((e) => !e.claim).length
+              return {
+                value: g.slug,
+                label: (
+                  <>
+                    {g.name}
+                    <span className="tabular text-base-content/50">
+                      {free}/{list.length}
+                    </span>
+                  </>
+                ),
+              }
+            }),
+          ]}
+        />
 
         <label className="input input-sm h-9 w-full bg-base-100 sm:ml-auto sm:w-72">
           <SearchIcon width={16} height={16} className="opacity-50" />
@@ -164,8 +163,10 @@ export function Dashboard({ me }: { me: Me }) {
               </span>
             </h2>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-              {list.map((e) => (
-                <EnvCard key={e.name} env={e} me={me.user} now={now} onClaim={setClaiming} />
+              {list.map((e, i) => (
+                <div key={e.name} className="enter min-w-0" style={{ '--i': 3 + i } as CSSProperties}>
+                  <EnvCard env={e} me={me.user} now={now} onClaim={setClaiming} />
+                </div>
               ))}
             </div>
           </section>
@@ -177,17 +178,18 @@ export function Dashboard({ me }: { me: Me }) {
   )
 }
 
-function GroupTab({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
+function Stat({ label, value, dot, of, index }: { label: string; value: number; dot: string; of?: number; index: number }) {
+  const shown = useCountTo(value)
   return (
-    <button
-      role="tab"
-      aria-selected={active}
-      onClick={onClick}
-      className={`flex h-8 items-center gap-2 rounded-[calc(var(--radius-field)-2px)] px-3 text-sm transition-colors ${
-        active ? 'bg-base-100 font-medium shadow-xs' : 'text-base-content/60 hover:text-base-content'
-      }`}
-    >
-      {children}
-    </button>
+    <div className="enter min-w-0" style={{ '--i': index } as CSSProperties}>
+      <dt className="flex items-center gap-1.5 text-[13px] text-base-content/60">
+        <span className={`size-2 rounded-full ${dot}`} aria-hidden />
+        {label}
+      </dt>
+      <dd className="tabular mt-0.5 text-2xl font-semibold">
+        {shown}
+        {of !== undefined && <span className="text-base font-normal text-base-content/40"> / {of}</span>}
+      </dd>
+    </div>
   )
 }

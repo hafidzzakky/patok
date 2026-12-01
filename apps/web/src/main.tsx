@@ -6,6 +6,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { ApiError } from './api/client'
 import { useMe } from './api/queries'
 import { Layout } from './components/Layout'
+import { ToastProvider } from './components/Toast'
 import { Admin } from './pages/Admin'
 import { Dashboard } from './pages/Dashboard'
 import { EnvDetail } from './pages/EnvDetail'
@@ -52,9 +53,11 @@ function App() {
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
-      <BrowserRouter>
-        <App />
-      </BrowserRouter>
+      <ToastProvider>
+        <BrowserRouter>
+          <App />
+        </BrowserRouter>
+      </ToastProvider>
       <ReactQueryDevtools initialIsOpen={false} />
     </QueryClientProvider>
   </StrictMode>,

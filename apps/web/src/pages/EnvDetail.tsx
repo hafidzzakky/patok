@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useState, type CSSProperties, type ReactNode } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useEnvironment, useHistory, useUpdateMembers } from '../api/queries'
 import type { Me } from '../api/types'
@@ -32,7 +32,7 @@ export function EnvDetail({ me }: { me: Me }) {
 
   return (
     <div className="space-y-10">
-      <div className="min-w-0">
+      <div className="enter min-w-0">
         <Link
           to={`/?group=${e.group}`}
           className="inline-flex items-center gap-1.5 text-sm text-base-content/60 hover:text-base-content"
@@ -44,7 +44,7 @@ export function EnvDetail({ me }: { me: Me }) {
         </h1>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,380px)_minmax(0,1fr)]">
+      <div className="enter grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,380px)_minmax(0,1fr)]" style={{ '--i': 2 } as CSSProperties}>
         <EnvCard env={e} me={me.user} now={now} onClaim={setClaiming} />
         <div className="rounded-box border border-base-300 bg-base-100 p-5">
           <h2 className="text-base font-semibold">Info</h2>

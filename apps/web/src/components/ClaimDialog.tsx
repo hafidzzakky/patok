@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useClaim } from '../api/queries'
 import type { Policy } from '../api/types'
-import { formatDuration, parseUsernames } from '../lib/time'
-import { AlertIcon, BranchIcon, ClockIcon, InfinityIcon, UsersIcon } from './icons'
+import { clock, formatDuration, parseUsernames } from '../lib/time'
+import { useToast } from './Toast'
+import { AlertIcon, BranchIcon, ClockIcon, InfinityIcon, LockIcon, UsersIcon } from './icons'
 
 const PRESETS = [60, 120, 240, 480]
 /** Sentinel for the "no time limit" choice. */
@@ -17,6 +18,7 @@ interface Props {
 export function ClaimDialog({ envName, policy, onClose }: Props) {
   const ref = useRef<HTMLDialogElement>(null)
   const claim = useClaim()
+  const toast = useToast()
   const [minutes, setMinutes] = useState(policy.defaultClaimMinutes)
   const [branch, setBranch] = useState('')
   const [purpose, setPurpose] = useState('')
@@ -57,7 +59,12 @@ export function ClaimDialog({ envName, policy, onClose }: Props) {
         purpose,
         members: parseUsernames(members),
       },
-      { onSuccess: onClose },
+      {
+        onSuccess: (c) => {
+          toast(c.expiresAt ? `${envName} di-claim sampai ${clock(c.expiresAt)}` : `${envName} di-claim tanpa batas waktu`)
+          onClose()
+        },
+      },
     )
   }
 
@@ -165,11 +172,11 @@ export function ClaimDialog({ envName, policy, onClose }: Props) {
         )}
 
         <div className="modal-action">
-          <button type="button" className="btn btn-ghost" onClick={onClose}>
+          <button type="button" className="btn btn-ghost h-11" onClick={onClose}>
             Batal
           </button>
-          <button type="submit" className="btn btn-primary" disabled={claim.isPending}>
-            {claim.isPending && <span className="loading loading-spinner loading-sm" />}
+          <button type="submit" className="btn btn-primary h-11 px-6 text-[15px]" disabled={claim.isPending}>
+            {claim.isPending ? <span className="loading loading-spinner loading-sm" /> : <LockIcon width={17} height={17} className="btn-nudge" />}
             Claim sekarang
           </button>
         </div>

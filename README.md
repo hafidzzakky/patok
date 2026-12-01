@@ -52,6 +52,7 @@ UI memakai **daisyUI v5**, dengan arah desain yang diadaptasi dari prinsip [Tast
 - **Tanpa dekorasi generik.** Tidak ada garis warna di kartu, gradien, kotak ikon berwarna, atau emoji. Status cukup titik dan kata.
 - **Teks panjang tidak merusak layout.** Nama env, branch, username, anggota, project, dan URL dipotong dengan elipsis; teks lengkap muncul sebagai tooltip (`src/components/Truncate.tsx`).
 - **Warna dipakai jarang**, dan tidak memakai violet/lavender.
+- **Gerak yang punya tujuan** (`apps/web/src/index.css`, bagian motion): tombol naik 1px saat hover dan menekan saat diklik; kartu naik 2px; kartu berkilat sekali dengan warna status barunya saat di-claim/dilepas (juga saat perubahan dari rekan masuk lewat refresh); titik "hampir habis" berdenyut; halaman masuk sekali saat dibuka, angka ringkasan berhitung; indikator tab bergeser; toast setelah claim/extend/lepas. Semua dimatikan untuk pengguna dengan *reduced motion*.
 
 Semua warna diatur di satu file: [`apps/web/src/theme/theme.css`](apps/web/src/theme/theme.css).
 

@@ -1,5 +1,6 @@
 import { BRANDS, useThemePrefs, type Mode } from '../theme/brands'
 import { MonitorIcon, MoonIcon, PaletteIcon, SunIcon } from './icons'
+import { Segmented } from './Segmented'
 
 const MODES: { id: Mode; label: string; icon: typeof SunIcon }[] = [
   { id: 'light', label: 'Terang', icon: SunIcon },
@@ -19,21 +20,21 @@ export function ThemeMenu() {
       <div tabIndex={0} className="dropdown-content z-40 mt-2 w-64 space-y-4 rounded-box border border-base-300 bg-base-100 p-4">
         <div>
           <p className="mb-2 text-[13px] font-medium text-base-content/60">Mode</p>
-          <div className="grid grid-cols-3 gap-1 rounded-field bg-base-200 p-1">
-            {MODES.map(({ id, label, icon: Icon }) => (
-              <button
-                key={id}
-                aria-pressed={mode === id}
-                className={`flex h-8 items-center justify-center gap-1.5 rounded-[calc(var(--radius-field)-2px)] text-[13px] transition-colors ${
-                  mode === id ? 'bg-base-100 font-medium shadow-xs' : 'text-base-content/60 hover:text-base-content'
-                }`}
-                onClick={() => setMode(id)}
-              >
-                <Icon width={14} height={14} />
-                {label}
-              </button>
-            ))}
-          </div>
+          <Segmented
+            label="Mode"
+            fill
+            value={mode}
+            onChange={setMode}
+            options={MODES.map(({ id, label, icon: Icon }) => ({
+              value: id,
+              label: (
+                <>
+                  <Icon width={14} height={14} />
+                  <span className="text-[13px]">{label}</span>
+                </>
+              ),
+            }))}
+          />
         </div>
         <div>
           <p className="mb-2 text-[13px] font-medium text-base-content/60">Warna utama</p>
@@ -47,7 +48,7 @@ export function ThemeMenu() {
                 aria-label={b.label}
                 aria-pressed={brand === b.id}
                 onClick={() => setBrand(b.id)}
-                className={`size-7 rounded-full bg-(--brand-primary) ring-offset-2 ring-offset-base-100 ${
+                className={`size-7 rounded-full bg-(--brand-primary) ring-offset-2 ring-offset-base-100 transition-[transform,box-shadow] duration-150 hover:scale-110 active:scale-95 ${
                   brand === b.id ? 'ring-2 ring-base-content/70' : 'hover:ring-1 hover:ring-base-content/30'
                 }`}
               />
