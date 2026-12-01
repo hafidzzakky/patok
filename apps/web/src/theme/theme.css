@@ -131,3 +131,30 @@
   --depth: 0;
   --noise: 0;
 }
+
+/* ---------------------------------------------------------------- JADE ADJUSTMENTS */
+/* Jade (#3b8b72) is itself a green, so two things change only while it is the chosen preset:
+   1. "Kosong" (success) moves from green to cyan, so it stays distinct from "Punyamu" (primary).
+   2. In the light theme, buttons and text in primary use a slightly darker jade (#337a64),
+      bringing white-on-primary to 5.1:1 (WCAG AA). The swatch still shows #3b8b72.
+   Scoped to :root[data-brand='jade'] (set by theme/brands.ts), which outranks the theme blocks. */
+:root[data-brand='jade'] {
+  --color-primary: #337a64;
+  --color-accent: #337a64;
+  --color-success: oklch(58% 0.12 225);
+  --color-success-content: oklch(98% 0.01 225);
+}
+:root[data-brand='jade'][data-theme='patok-dark'] {
+  --color-primary: oklch(from var(--brand-primary) max(l, 0.72) calc(c * 1.25) h);
+  --color-accent: oklch(from var(--brand-primary) max(l, 0.72) calc(c * 1.25) h);
+  --color-success: oklch(76% 0.11 225);
+  --color-success-content: oklch(18% 0.03 225);
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-brand='jade']:not([data-theme]) {
+    --color-primary: oklch(from var(--brand-primary) max(l, 0.72) calc(c * 1.25) h);
+    --color-accent: oklch(from var(--brand-primary) max(l, 0.72) calc(c * 1.25) h);
+    --color-success: oklch(76% 0.11 225);
+    --color-success-content: oklch(18% 0.03 225);
+  }
+}
