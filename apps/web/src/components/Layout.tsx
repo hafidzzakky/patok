@@ -18,7 +18,7 @@ export function Layout({ user }: { user: User }) {
 
   return (
     <div className="min-h-screen">
-      <header className="sticky top-0 z-30 border-b border-base-300 bg-base-100">
+      <header className="sticky top-0 z-30 border-b border-base-content/8 bg-base-100/70 backdrop-blur-md backdrop-saturate-150">
         <div className="mx-auto flex h-14 max-w-7xl items-center gap-6 px-4 sm:px-6">
           <NavLink to="/" className="flex shrink-0 items-center gap-2 font-semibold tracking-tight">
             <LockIcon width={18} height={18} />
@@ -42,7 +42,7 @@ export function Layout({ user }: { user: User }) {
                 <Avatar username={user.username} src={user.avatarUrl} size="sm" />
                 <span className="hidden max-w-40 truncate text-sm font-medium sm:inline">@{user.username}</span>
               </div>
-              <ul tabIndex={0} className="menu dropdown-content z-40 mt-2 w-56 rounded-box border border-base-300 bg-base-100 p-2">
+              <ul tabIndex={0} className="menu dropdown-content z-40 mt-2 w-56 surface p-2">
                 <li className="menu-title min-w-0">
                   <span className="truncate" title={user.name || user.username}>
                     {user.name || user.username}

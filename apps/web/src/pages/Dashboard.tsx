@@ -103,7 +103,7 @@ export function Dashboard({ me }: { me: Me }) {
         </dl>
       </div>
 
-      <div className="enter flex flex-wrap items-center gap-3 border-b border-base-300 pb-4" style={{ '--i': 2 } as CSSProperties}>
+      <div className="enter flex flex-wrap items-center gap-3 border-b border-base-content/10 pb-4" style={{ '--i': 2 } as CSSProperties}>
         <Segmented
           label="Group"
           value={group}
@@ -128,7 +128,7 @@ export function Dashboard({ me }: { me: Me }) {
           ]}
         />
 
-        <label className="input input-sm h-9 w-full bg-base-100 sm:ml-auto sm:w-72">
+        <label className="input input-sm h-9 w-full bg-base-100/80 backdrop-blur sm:ml-auto sm:w-72">
           <SearchIcon width={16} height={16} className="opacity-50" />
           <input
             type="search"

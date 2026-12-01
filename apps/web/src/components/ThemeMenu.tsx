@@ -17,7 +17,7 @@ export function ThemeMenu() {
       <div tabIndex={0} role="button" className="btn btn-ghost btn-square h-10 min-h-10 w-10" aria-label="Tampilan">
         <PaletteIcon />
       </div>
-      <div tabIndex={0} className="dropdown-content z-40 mt-2 w-64 space-y-4 rounded-box border border-base-300 bg-base-100 p-4">
+      <div tabIndex={0} className="dropdown-content z-40 mt-2 w-64 space-y-4 surface p-4">
         <div>
           <p className="mb-2 text-[13px] font-medium text-base-content/60">Mode</p>
           <Segmented

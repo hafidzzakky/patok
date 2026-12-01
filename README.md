@@ -49,18 +49,19 @@ Identitas yang dipakai adalah **username GitLab**: login dashboard memakai GitLa
 UI memakai **daisyUI v5**, dengan arah desain yang diadaptasi dari prinsip [Taste Skill](https://www.tasteskill.dev/) (skill-nya sendiri tidak dipasang, karena ditujukan untuk landing page):
 
 - **Satu sistem.** Satu resep kartu (border 1px, tanpa bayangan saat diam, naik 2px saat hover), satu gaya tombol utama dan satu tombol sekunder (outline).
-- **Tanpa dekorasi generik.** Tidak ada garis warna di kartu, gradien, kotak ikon berwarna, atau emoji. Status cukup titik dan kata.
+- **Tanpa dekorasi generik.** Tidak ada garis warna di kartu, kotak ikon berwarna, atau emoji. Status cukup titik dan kata.
+- **Lembut, tidak kaku.** Background bergradasi halus (semburat olive dan pasir), kartu dan panel memakai satu gaya permukaan (`.surface`: kilau tipis, bayangan berlapis), dan tiap kartu env diberi semburat warna statusnya di pojok kanan atas.
 - **Teks panjang tidak merusak layout.** Nama env, branch, username, anggota, project, dan URL dipotong dengan elipsis; teks lengkap muncul sebagai tooltip (`src/components/Truncate.tsx`).
-- **Warna dipakai jarang**, dan tidak memakai violet/lavender.
+- **Warna utama hijau olive army**, dipakai seperlunya; tidak memakai violet/lavender.
 - **Gerak yang punya tujuan** (`apps/web/src/index.css`, bagian motion): tombol naik 1px saat hover dan menekan saat diklik; kartu naik 2px; kartu berkilat sekali dengan warna status barunya saat di-claim/dilepas (juga saat perubahan dari rekan masuk lewat refresh); titik "hampir habis" berdenyut; halaman masuk sekali saat dibuka, angka ringkasan berhitung; indikator tab bergeser; toast setelah claim/extend/lepas. Semua dimatikan untuk pengguna dengan *reduced motion*.
 
 Semua warna diatur di satu file: [`apps/web/src/theme/theme.css`](apps/web/src/theme/theme.css).
 
 - **Ganti warna primary untuk semua orang:** ubah `--brand-primary` (dan `--brand-primary-content`) di blok `:root`. Tema light dan dark sama-sama mengambil warna dari sini.
-- **Tambah preset:** tambah blok `[data-brand="nama"]` di `theme.css`, lalu daftarkan di `apps/web/src/theme/brands.ts`. Preset bawaan: Biru (default), Teal, Slate, Grafit.
+- **Tambah preset:** tambah blok `[data-brand="nama"]` di `theme.css`, lalu daftarkan di `apps/web/src/theme/brands.ts`. Preset bawaan: Olive army (default), Biru, Teal, Grafit.
 - **Per pengguna:** setiap orang bisa memilih mode Terang/Gelap/Sistem dan warna utama dari menu 🎨 di navbar (disimpan di browser masing-masing).
 - Komponen hanya memakai warna semantik daisyUI; pemetaan status env ada di `apps/web/src/components/status.ts`: hijau = kosong, primary = punyamu, merah = dipakai, kuning = hampir habis.
-- Hindari primary yang mirip warna status (misalnya hijau), karena status "punyamu" jadi sulit dibedakan dari "kosong".
+- Hijau status "kosong" sengaja dibuat lebih cerah dan dingin daripada olive, supaya tetap berbeda dari "punyamu". Kalau primary diganti, jauhkan dari merah (dipakai) dan kuning (hampir habis).
 
 ![Menu tema](docs/screenshots/theme-menu.png)
 

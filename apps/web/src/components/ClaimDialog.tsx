@@ -70,7 +70,7 @@ export function ClaimDialog({ envName, policy, onClose }: Props) {
 
   return (
     <dialog ref={ref} className="modal modal-bottom sm:modal-middle" onClose={onClose}>
-      <form onSubmit={submit} className="modal-box space-y-5">
+      <form onSubmit={submit} className="surface modal-box space-y-5">
         <div className="min-w-0">
           <h3 className="truncate text-lg font-semibold" title={envName ?? ''}>
             Claim {envName}

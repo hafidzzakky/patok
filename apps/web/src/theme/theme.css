@@ -10,8 +10,10 @@
  * - Primary dipakai jarang: tombol utama, status "punyamu", link. Selebihnya
  *   tinta dan abu-abu netral.
  * - Jangan violet/lavender (hue OKLCH ±270–330); terasa generik.
- * - Jangan primary yang mirip warna status (hijau = kosong, merah = dipakai,
- *   kuning = hampir habis), supaya "punyamu" tetap bisa dibedakan.
+ * - Primary default adalah hijau olive army (redup, kekuningan). Hijau status
+ *   "kosong" sengaja dibuat lebih cerah dan dingin supaya tetap berbeda dari
+ *   "punyamu" (primary). Kalau primary diganti, jaga agar tetap jauh dari
+ *   merah (dipakai) dan kuning (hampir habis).
  *
  * Semua komponen hanya memakai warna semantik daisyUI (primary, success,
  * error, warning, base-*); tidak ada warna yang di-hardcode di komponen.
@@ -20,23 +22,28 @@
 
 /* ---------------------------------------------------------------- BRAND */
 :root,
-[data-brand='blue'] {
-  --brand-primary: oklch(52% 0.16 255);
-  --brand-primary-content: oklch(98.5% 0.005 255);
+[data-brand='olive'] {
+  --brand-primary: oklch(45% 0.07 122); /* olive army */
+  --brand-primary-content: oklch(98% 0.01 110);
+  /* Warm sand used by the page gradient next to the primary tint. */
+  --brand-sand: oklch(86% 0.06 85);
 }
 
 /* ---------------------------------------------------------------- PRESET */
-[data-brand='teal'] {
-  --brand-primary: oklch(52% 0.1 205);
-  --brand-primary-content: oklch(98.5% 0.005 205);
+[data-brand='blue'] {
+  --brand-primary: oklch(52% 0.16 255);
+  --brand-primary-content: oklch(98.5% 0.005 255);
+  --brand-sand: oklch(88% 0.04 230);
 }
-[data-brand='slate'] {
-  --brand-primary: oklch(45% 0.05 250);
-  --brand-primary-content: oklch(98.5% 0.005 250);
+[data-brand='teal'] {
+  --brand-primary: oklch(50% 0.09 205);
+  --brand-primary-content: oklch(98.5% 0.005 205);
+  --brand-sand: oklch(88% 0.04 190);
 }
 [data-brand='graphite'] {
-  --brand-primary: oklch(26% 0.005 260);
+  --brand-primary: oklch(28% 0.005 260);
   --brand-primary-content: oklch(98.5% 0 0);
+  --brand-sand: oklch(88% 0.01 260);
 }
 
 /* ---------------------------------------------------------------- LIGHT */
@@ -53,25 +60,25 @@
   --color-accent-content: var(--brand-primary-content);
 
   /* Warm-neutral page, white cards one clear step above it. */
-  --color-base-100: oklch(100% 0 0);
-  --color-base-200: oklch(96.6% 0.003 95);
-  --color-base-300: oklch(90.5% 0.004 95);
-  --color-base-content: oklch(23% 0.008 260);
-  --color-neutral: oklch(26% 0.008 260);
+  --color-base-100: oklch(99.6% 0.004 100);
+  --color-base-200: oklch(95.8% 0.012 100);
+  --color-base-300: oklch(89.5% 0.016 100);
+  --color-base-content: oklch(24% 0.015 120);
+  --color-neutral: oklch(27% 0.02 120);
   --color-neutral-content: oklch(97% 0 0);
 
   --color-info: oklch(55% 0.13 245);
   --color-info-content: oklch(98% 0.01 245);
-  --color-success: oklch(55% 0.13 152);
-  --color-success-content: oklch(98% 0.02 152);
+  --color-success: oklch(60% 0.15 160);
+  --color-success-content: oklch(98% 0.02 160);
   --color-warning: oklch(64% 0.15 62);
   --color-warning-content: oklch(98% 0.02 62);
   --color-error: oklch(55% 0.19 25);
   --color-error-content: oklch(98% 0.01 25);
 
   --radius-selector: 0.5rem;
-  --radius-field: 0.5rem;
-  --radius-box: 0.75rem;
+  --radius-field: 0.625rem;
+  --radius-box: 1.125rem;
   --size-selector: 0.25rem;
   --size-field: 0.25rem;
   --border: 1px;
@@ -86,33 +93,33 @@
   color-scheme: dark;
 
   /* A step lighter so it keeps contrast on the dark ground. */
-  --color-primary: oklch(from var(--brand-primary) max(l, 0.68) c h);
+  --color-primary: oklch(from var(--brand-primary) max(l, 0.72) calc(c * 1.25) h);
   --color-primary-content: oklch(from var(--brand-primary) 18% 0.02 h);
   --color-secondary: oklch(75% 0.01 260);
   --color-secondary-content: oklch(18% 0 0);
-  --color-accent: oklch(from var(--brand-primary) max(l, 0.68) c h);
+  --color-accent: oklch(from var(--brand-primary) max(l, 0.72) calc(c * 1.25) h);
   --color-accent-content: oklch(from var(--brand-primary) 18% 0.02 h);
 
   /* Near-black page, cards one step up; almost no hue. */
-  --color-base-100: oklch(20.5% 0.004 260);
-  --color-base-200: oklch(15.5% 0.003 260);
-  --color-base-300: oklch(29% 0.005 260);
-  --color-base-content: oklch(93% 0.004 260);
-  --color-neutral: oklch(32% 0.005 260);
+  --color-base-100: oklch(22% 0.01 120);
+  --color-base-200: oklch(16.5% 0.008 120);
+  --color-base-300: oklch(31% 0.012 120);
+  --color-base-content: oklch(93% 0.01 110);
+  --color-neutral: oklch(34% 0.012 120);
   --color-neutral-content: oklch(93% 0 0);
 
   --color-info: oklch(72% 0.11 245);
   --color-info-content: oklch(18% 0.03 245);
-  --color-success: oklch(74% 0.14 152);
-  --color-success-content: oklch(18% 0.03 152);
+  --color-success: oklch(76% 0.15 160);
+  --color-success-content: oklch(18% 0.03 160);
   --color-warning: oklch(80% 0.14 72);
   --color-warning-content: oklch(20% 0.04 72);
   --color-error: oklch(70% 0.17 25);
   --color-error-content: oklch(18% 0.03 25);
 
   --radius-selector: 0.5rem;
-  --radius-field: 0.5rem;
-  --radius-box: 0.75rem;
+  --radius-field: 0.625rem;
+  --radius-box: 1.125rem;
   --size-selector: 0.25rem;
   --size-field: 0.25rem;
   --border: 1px;

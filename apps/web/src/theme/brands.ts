@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useState } from 'react'
 
-/** Brand presets defined in theme.css. 'blue' is the default (no data-brand). */
+/** Brand presets defined in theme.css. 'olive' is the default (no data-brand). */
 export const BRANDS = [
+  { id: 'olive', label: 'Olive army' },
   { id: 'blue', label: 'Biru' },
   { id: 'teal', label: 'Teal' },
-  { id: 'slate', label: 'Slate' },
   { id: 'graphite', label: 'Grafit' },
 ] as const
 export type BrandId = (typeof BRANDS)[number]['id']
-const DEFAULT_BRAND: BrandId = 'blue'
+const DEFAULT_BRAND: BrandId = 'olive'
 const isBrand = (v: string | null): v is BrandId => BRANDS.some((b) => b.id === v)
 
 export type Mode = 'system' | 'light' | 'dark'

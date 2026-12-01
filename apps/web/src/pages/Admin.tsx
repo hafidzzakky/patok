@@ -28,7 +28,7 @@ export function Admin() {
             {update.error.message}
           </div>
         )}
-        <div className="overflow-x-auto rounded-box border border-base-300 bg-base-100">
+        <div className="overflow-x-auto surface">
           <table className="table">
             <thead>
               <tr>
@@ -75,7 +75,7 @@ export function Admin() {
         <h2 className="text-lg font-semibold">Group & notifikasi Teams</h2>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {groups.data?.map((g) => (
-            <div key={g.slug} className="flex items-center justify-between gap-3 rounded-box border border-base-300 bg-base-100 p-4">
+            <div key={g.slug} className="flex items-center justify-between gap-3 surface p-4">
               <div className="min-w-0">
                 <p className="truncate font-semibold" title={g.name}>{g.name}</p>
                 <p className="truncate font-mono text-xs text-base-content/50">{g.slug}</p>
@@ -115,7 +115,7 @@ function NewEnvironmentForm({ groups }: { groups: { slug: string; name: string }
   }
 
   return (
-    <form className="card border border-base-300 bg-base-100" onSubmit={submit}>
+    <form className="surface card" onSubmit={submit}>
       <div className="card-body">
         <h2 className="card-title text-base">Tambah environment</h2>
         <div className="grid gap-x-4 sm:grid-cols-2">
@@ -176,7 +176,7 @@ function GroupForm() {
   }
 
   return (
-    <form className="card border border-base-300 bg-base-100" onSubmit={submit}>
+    <form className="surface card" onSubmit={submit}>
       <div className="card-body">
         <h2 className="card-title text-base">Tambah / ubah group</h2>
         <p className="text-sm text-base-content/60">Isi slug yang sudah ada untuk mengganti nama atau webhook Teams-nya.</p>

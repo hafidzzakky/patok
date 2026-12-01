@@ -46,7 +46,7 @@ export function EnvDetail({ me }: { me: Me }) {
 
       <div className="enter grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,380px)_minmax(0,1fr)]" style={{ '--i': 2 } as CSSProperties}>
         <EnvCard env={e} me={me.user} now={now} onClaim={setClaiming} />
-        <div className="rounded-box border border-base-300 bg-base-100 p-5">
+        <div className="surface p-5">
           <h2 className="text-base font-semibold">Info</h2>
           <dl className="mt-4 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-6 gap-y-3 text-sm">
             <dt className="text-base-content/60">Group</dt>
@@ -214,7 +214,7 @@ function Section({ title, empty, count, children }: { title: string; empty: stri
     <section className="space-y-3">
       <h2 className="text-lg font-semibold">{title}</h2>
       {count ? (
-        <div className="overflow-x-auto rounded-box border border-base-300 bg-base-100">
+        <div className="overflow-x-auto surface">
           <div className="min-w-[760px]">{children}</div>
         </div>
       ) : (

@@ -45,10 +45,11 @@ export function EnvCard({ env, me, now, onClaim }: Props) {
 
   return (
     <article
-      className={`card-lift card h-full min-w-0 border border-base-300 bg-base-100 ${status === 'inactive' ? 'opacity-60' : ''} ${
+      data-status={status}
+      className={`surface env-card card-lift card h-full min-w-0 ${status === 'inactive' ? 'opacity-60' : ''} ${
         flash ? 'state-flash' : ''
       }`}
-      style={{ '--flash': STATUS[status].flash } as CSSProperties}
+      style={{ '--flash': STATUS[status].flash, '--tint': STATUS[status].flash } as CSSProperties}
     >
       <div className="card-body gap-0 p-5">
         <header className="flex min-w-0 items-start justify-between gap-3">
@@ -113,7 +114,7 @@ export function EnvCard({ env, me, now, onClaim }: Props) {
           )}
         </div>
 
-        <div className="mt-4 flex min-w-0 items-center gap-2 border-t border-base-300 pt-3 text-xs text-base-content/55">
+        <div className="mt-4 flex min-w-0 items-center gap-2 border-t border-dashed border-base-content/10 pt-3 text-xs text-base-content/55">
           <RocketIcon width={14} height={14} className="shrink-0" />
           {deploy ? (
             <Truncate

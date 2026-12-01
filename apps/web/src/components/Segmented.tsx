@@ -42,7 +42,7 @@ export function Segmented<T extends string>({ options, value, onChange, label, c
   }, [value, options.length])
 
   return (
-    <div role="tablist" aria-label={label} className={`relative flex gap-1 rounded-field bg-base-300/60 p-1 ${className}`}>
+    <div role="tablist" aria-label={label} className={`relative flex gap-1 rounded-field bg-base-content/[0.06] p-1 backdrop-blur ${className}`}>
       {box && (
         <span
           aria-hidden

@@ -28,7 +28,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         {toasts.map((t) => (
           <div
             key={t.id}
-            className="toast-in flex max-w-sm items-center gap-3 rounded-box border border-base-300 bg-base-100 px-4 py-3 text-sm shadow-lg"
+            className="toast-in flex max-w-sm items-center gap-3 surface px-4 py-3 text-sm shadow-xl"
           >
             <span
               className={`grid size-5 shrink-0 place-items-center rounded-full ${
