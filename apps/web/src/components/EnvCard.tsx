@@ -176,7 +176,7 @@ export function EnvCard({ env, me, now, onClaim }: Props) {
             <>
               {!indefinite && (
                 <button
-                  className="btn h-11 flex-1 border-base-300 bg-base-100 font-medium hover:border-base-content/30 hover:bg-base-200"
+                  className="btn h-11 flex-1 whitespace-nowrap px-3 border-base-300 bg-base-100 font-medium hover:border-base-content/30 hover:bg-base-200"
                   disabled={extend.isPending}
                   onClick={() =>
                     extend.mutate(
@@ -194,7 +194,7 @@ export function EnvCard({ env, me, now, onClaim }: Props) {
                 </button>
               )}
               <button
-                className="btn h-11 flex-1 border-error/25 bg-base-100 text-error hover:border-error/50 hover:bg-[color-mix(in_oklch,var(--color-error)_8%,var(--color-base-100))]"
+                className="btn h-11 flex-[1.3] whitespace-nowrap px-3 border-error/25 bg-base-100 text-error hover:border-error/50 hover:bg-[color-mix(in_oklch,var(--color-error)_8%,var(--color-base-100))]"
                 disabled={release.isPending}
                 onClick={() => {
                   const msg = mine

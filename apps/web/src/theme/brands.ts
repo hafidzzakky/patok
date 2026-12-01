@@ -5,6 +5,7 @@ export const BRANDS = [
   { id: 'olive', label: 'Olive army' },
   { id: 'blue', label: 'Biru' },
   { id: 'teal', label: 'Teal' },
+  { id: 'jade', label: 'Jade' },
   { id: 'graphite', label: 'Grafit' },
 ] as const
 export type BrandId = (typeof BRANDS)[number]['id']
