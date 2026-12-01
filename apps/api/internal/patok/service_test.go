@@ -1,4 +1,4 @@
-package envlock_test
+package patok_test
 
 import (
 	"context"
@@ -11,20 +11,20 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/hafidzzakky/hantam/apps/api/internal/db"
-	"github.com/hafidzzakky/hantam/apps/api/internal/envlock"
+	"github.com/hafidzzakky/patok/apps/api/internal/db"
+	"github.com/hafidzzakky/patok/apps/api/internal/patok"
 )
 
 // These are integration tests against a real Postgres. Set TEST_DATABASE_URL to run them, e.g.
-//   TEST_DATABASE_URL=postgres://postgres@localhost:5432/envlock_test?sslmode=disable go test ./...
+//   TEST_DATABASE_URL=postgres://postgres@localhost:5432/patok_test?sslmode=disable go test ./...
 // The database is wiped for every test.
 
 type recorder struct {
 	mu     sync.Mutex
-	events []envlock.Event
+	events []patok.Event
 }
 
-func (r *recorder) Notify(_ context.Context, _ string, ev envlock.Event) {
+func (r *recorder) Notify(_ context.Context, _ string, ev patok.Event) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.events = append(r.events, ev)
@@ -35,7 +35,7 @@ type clock struct{ t time.Time }
 func (c *clock) now() time.Time      { return c.t }
 func (c *clock) add(d time.Duration) { c.t = c.t.Add(d) }
 
-func setup(t *testing.T) (*envlock.Service, *clock, *recorder) {
+func setup(t *testing.T) (*patok.Service, *clock, *recorder) {
 	t.Helper()
 	url := os.Getenv("TEST_DATABASE_URL")
 	if url == "" {
@@ -54,7 +54,7 @@ func setup(t *testing.T) (*envlock.Service, *clock, *recorder) {
 		t.Fatal(err)
 	}
 	rec := &recorder{}
-	svc := envlock.NewService(pool, envlock.Policy{
+	svc := patok.NewService(pool, patok.Policy{
 		DefaultClaim: 4 * time.Hour, MaxClaim: 12 * time.Hour, MaxClaimsPerGroup: 2, ReminderBefore: 30 * time.Minute,
 		AllowIndefinite: true, IndefiniteReminder: 24 * time.Hour,
 	}, rec, "https://example.invalid/webhook")
@@ -64,7 +64,7 @@ func setup(t *testing.T) (*envlock.Service, *clock, *recorder) {
 }
 
 func code(err error) string {
-	var de *envlock.Error
+	var de *patok.Error
 	if errors.As(err, &de) {
 		return de.Code
 	}
@@ -93,7 +93,7 @@ func TestClaimConflictReleaseFlow(t *testing.T) {
 	svc, _, _ := setup(t)
 	ctx := context.Background()
 
-	c, err := svc.Claim(ctx, "andi", "dev-001", envlock.ClaimInput{Branch: "feat/payment"})
+	c, err := svc.Claim(ctx, "andi", "dev-001", patok.ClaimInput{Branch: "feat/payment"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,10 +101,10 @@ func TestClaimConflictReleaseFlow(t *testing.T) {
 		t.Fatalf("default duration: got %v", got)
 	}
 
-	if _, err := svc.Claim(ctx, "budi", "dev-001", envlock.ClaimInput{}); code(err) != "env_held" {
+	if _, err := svc.Claim(ctx, "budi", "dev-001", patok.ClaimInput{}); code(err) != "env_held" {
 		t.Fatalf("budi claim: want env_held, got %v", err)
 	}
-	if _, err := svc.Claim(ctx, "andi", "dev-001", envlock.ClaimInput{}); code(err) != "already_yours" {
+	if _, err := svc.Claim(ctx, "andi", "dev-001", patok.ClaimInput{}); code(err) != "already_yours" {
 		t.Fatalf("andi re-claim: want already_yours, got %v", err)
 	}
 	if err := svc.Release(ctx, "budi", "dev-001", false); code(err) != "forbidden" {
@@ -113,7 +113,7 @@ func TestClaimConflictReleaseFlow(t *testing.T) {
 	if err := svc.Release(ctx, "andi", "dev-001", false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Claim(ctx, "budi", "dev-001", envlock.ClaimInput{}); err != nil {
+	if _, err := svc.Claim(ctx, "budi", "dev-001", patok.ClaimInput{}); err != nil {
 		t.Fatalf("budi claim after release: %v", err)
 	}
 	// Admin can release someone else's claim.
@@ -130,7 +130,7 @@ func TestExpiryFreesEnvAndSweepNotifies(t *testing.T) {
 	svc, clk, rec := setup(t)
 	ctx := context.Background()
 
-	if _, err := svc.Claim(ctx, "andi", "dev-002", envlock.ClaimInput{Duration: time.Hour}); err != nil {
+	if _, err := svc.Claim(ctx, "andi", "dev-002", patok.ClaimInput{Duration: time.Hour}); err != nil {
 		t.Fatal(err)
 	}
 	clk.add(40 * time.Minute)
@@ -148,7 +148,7 @@ func TestExpiryFreesEnvAndSweepNotifies(t *testing.T) {
 	if e.Claim != nil {
 		t.Fatalf("expired claim still shown: %+v", e.Claim)
 	}
-	if _, err := svc.Claim(ctx, "budi", "dev-002", envlock.ClaimInput{}); err != nil {
+	if _, err := svc.Claim(ctx, "budi", "dev-002", patok.ClaimInput{}); err != nil {
 		t.Fatalf("claim after expiry: %v", err)
 	}
 
@@ -157,7 +157,7 @@ func TestExpiryFreesEnvAndSweepNotifies(t *testing.T) {
 	defer rec.mu.Unlock()
 	var reminders int
 	for _, ev := range rec.events {
-		if ev.Kind == envlock.EventExpiring {
+		if ev.Kind == patok.EventExpiring {
 			reminders++
 		}
 	}
@@ -169,7 +169,7 @@ func TestExpiryFreesEnvAndSweepNotifies(t *testing.T) {
 func TestExtendIsCapped(t *testing.T) {
 	svc, _, _ := setup(t)
 	ctx := context.Background()
-	c, _ := svc.Claim(ctx, "andi", "dev-003", envlock.ClaimInput{Duration: 10 * time.Hour})
+	c, _ := svc.Claim(ctx, "andi", "dev-003", patok.ClaimInput{Duration: 10 * time.Hour})
 	ext, err := svc.Extend(ctx, "andi", "dev-003", 10*time.Hour, false)
 	if err != nil {
 		t.Fatal(err)
@@ -180,7 +180,7 @@ func TestExtendIsCapped(t *testing.T) {
 	if _, err := svc.Extend(ctx, "budi", "dev-003", time.Hour, false); code(err) != "forbidden" {
 		t.Fatalf("budi extend: %v", err)
 	}
-	if _, err := svc.Claim(ctx, "andi", "dev-004", envlock.ClaimInput{Duration: 13 * time.Hour}); code(err) != "invalid" {
+	if _, err := svc.Claim(ctx, "andi", "dev-004", patok.ClaimInput{Duration: 13 * time.Hour}); code(err) != "invalid" {
 		t.Fatalf("over max: %v", err)
 	}
 }
@@ -189,14 +189,14 @@ func TestPerUserLimitIsPerGroup(t *testing.T) {
 	svc, _, _ := setup(t)
 	ctx := context.Background()
 	for _, env := range []string{"dev-001", "dev-002"} {
-		if _, err := svc.Claim(ctx, "andi", env, envlock.ClaimInput{}); err != nil {
+		if _, err := svc.Claim(ctx, "andi", env, patok.ClaimInput{}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := svc.Claim(ctx, "andi", "dev-003", envlock.ClaimInput{}); code(err) != "limit_reached" {
+	if _, err := svc.Claim(ctx, "andi", "dev-003", patok.ClaimInput{}); code(err) != "limit_reached" {
 		t.Fatalf("third minerva claim: %v", err)
 	}
-	if _, err := svc.Claim(ctx, "andi", "dev-eva-001", envlock.ClaimInput{}); err != nil {
+	if _, err := svc.Claim(ctx, "andi", "dev-eva-001", patok.ClaimInput{}); err != nil {
 		t.Fatalf("eva claim should be allowed: %v", err)
 	}
 }
@@ -207,36 +207,36 @@ func TestCICheck(t *testing.T) {
 	isAdmin := func(u string) bool { return u == "lead" }
 
 	// Free env → auto-claimed for the deployer.
-	res, err := svc.CICheck(ctx, envlock.CICheckInput{Env: "dev-005", User: "andi", Ref: "feat/x"}, isAdmin)
+	res, err := svc.CICheck(ctx, patok.CICheckInput{Env: "dev-005", User: "andi", Ref: "feat/x"}, isAdmin)
 	if err != nil || res.Action != "auto_claimed" || res.Claim.Source != "ci" || res.Claim.Branch != "feat/x" {
 		t.Fatalf("auto claim: %+v %v", res, err)
 	}
 	// Same user → allowed.
-	res, err = svc.CICheck(ctx, envlock.CICheckInput{Env: "dev-005", User: "Andi"}, isAdmin)
+	res, err = svc.CICheck(ctx, patok.CICheckInput{Env: "dev-005", User: "Andi"}, isAdmin)
 	if err != nil || res.Action != "owned" {
 		t.Fatalf("owner: %+v %v", res, err)
 	}
 	// Someone else → denied, with the holder in the message.
-	_, err = svc.CICheck(ctx, envlock.CICheckInput{Env: "dev-005", User: "budi"}, isAdmin)
-	var de *envlock.Error
+	_, err = svc.CICheck(ctx, patok.CICheckInput{Env: "dev-005", User: "budi"}, isAdmin)
+	var de *patok.Error
 	if !errors.As(err, &de) || de.Code != "env_held" || de.Claim.Username != "andi" {
 		t.Fatalf("other user: %v", err)
 	}
 	// Force by a non-admin → denied.
-	if _, err := svc.CICheck(ctx, envlock.CICheckInput{Env: "dev-005", User: "budi", Force: true}, isAdmin); code(err) != "forbidden" {
+	if _, err := svc.CICheck(ctx, patok.CICheckInput{Env: "dev-005", User: "budi", Force: true}, isAdmin); code(err) != "forbidden" {
 		t.Fatalf("non-admin force: %v", err)
 	}
 	// Force by admin → allowed, claim untouched, Teams warned.
-	res, err = svc.CICheck(ctx, envlock.CICheckInput{Env: "dev-005", User: "lead", Force: true}, isAdmin)
+	res, err = svc.CICheck(ctx, patok.CICheckInput{Env: "dev-005", User: "lead", Force: true}, isAdmin)
 	if err != nil || res.Action != "forced" || res.Claim.Username != "andi" {
 		t.Fatalf("admin force: %+v %v", res, err)
 	}
 	// Unknown env.
-	if _, err := svc.CICheck(ctx, envlock.CICheckInput{Env: "dev-999", User: "andi"}, isAdmin); code(err) != "not_found" {
+	if _, err := svc.CICheck(ctx, patok.CICheckInput{Env: "dev-999", User: "andi"}, isAdmin); code(err) != "not_found" {
 		t.Fatalf("unknown env: %v", err)
 	}
 
-	if _, err := svc.RecordDeployment(ctx, envlock.DeploymentInput{Env: "dev-005", User: "andi", Ref: "feat/x", SHA: "abc"}); err != nil {
+	if _, err := svc.RecordDeployment(ctx, patok.DeploymentInput{Env: "dev-005", User: "andi", Ref: "feat/x", SHA: "abc"}); err != nil {
 		t.Fatal(err)
 	}
 	e, _ := svc.GetEnvironment(ctx, "dev-005")
@@ -249,7 +249,7 @@ func TestCICheck(t *testing.T) {
 	defer rec.mu.Unlock()
 	var forced bool
 	for _, ev := range rec.events {
-		forced = forced || ev.Kind == envlock.EventForced
+		forced = forced || ev.Kind == patok.EventForced
 	}
 	if !forced {
 		t.Fatal("expected a forced-deploy notification")
@@ -267,7 +267,7 @@ func TestConcurrentClaimsOnlyOneWins(t *testing.T) {
 		wg.Add(1)
 		go func(u string) {
 			defer wg.Done()
-			if _, err := svc.Claim(ctx, u, "dev-eva-002", envlock.ClaimInput{}); err == nil {
+			if _, err := svc.Claim(ctx, u, "dev-eva-002", patok.ClaimInput{}); err == nil {
 				mu.Lock()
 				wins++
 				mu.Unlock()
@@ -285,22 +285,22 @@ func TestConcurrentClaimsOnlyOneWins(t *testing.T) {
 func TestAdminManageEnvironments(t *testing.T) {
 	svc, _, _ := setup(t)
 	ctx := context.Background()
-	if err := svc.UpsertGroup(ctx, "lead", envlock.GroupInput{Slug: "athena", Name: "Athena"}); err != nil {
+	if err := svc.UpsertGroup(ctx, "lead", patok.GroupInput{Slug: "athena", Name: "Athena"}); err != nil {
 		t.Fatal(err)
 	}
 	g := "athena"
-	e, err := svc.CreateEnvironment(ctx, "lead", envlock.EnvironmentInput{Name: "dev-athena-001", Group: &g})
+	e, err := svc.CreateEnvironment(ctx, "lead", patok.EnvironmentInput{Name: "dev-athena-001", Group: &g})
 	if err != nil || e.Namespace != "dev-athena-001" || e.Group != "athena" {
 		t.Fatalf("create: %+v %v", e, err)
 	}
-	if _, err := svc.CreateEnvironment(ctx, "lead", envlock.EnvironmentInput{Name: "dev-athena-001", Group: &g}); code(err) != "exists" {
+	if _, err := svc.CreateEnvironment(ctx, "lead", patok.EnvironmentInput{Name: "dev-athena-001", Group: &g}); code(err) != "exists" {
 		t.Fatalf("duplicate: %v", err)
 	}
 	off := false
-	if _, err := svc.UpdateEnvironment(ctx, "lead", "dev-athena-001", envlock.EnvironmentInput{Active: &off}); err != nil {
+	if _, err := svc.UpdateEnvironment(ctx, "lead", "dev-athena-001", patok.EnvironmentInput{Active: &off}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Claim(ctx, "andi", "dev-athena-001", envlock.ClaimInput{}); code(err) != "forbidden" {
+	if _, err := svc.Claim(ctx, "andi", "dev-athena-001", patok.ClaimInput{}); code(err) != "forbidden" {
 		t.Fatalf("claim inactive: %v", err)
 	}
 	active, _ := svc.ListEnvironments(ctx, "athena", false)
@@ -314,10 +314,10 @@ func TestIndefiniteClaim(t *testing.T) {
 	svc, clk, rec := setup(t)
 	ctx := context.Background()
 
-	if _, err := svc.Claim(ctx, "andi", "dev-003", envlock.ClaimInput{Indefinite: true}); code(err) != "invalid" {
+	if _, err := svc.Claim(ctx, "andi", "dev-003", patok.ClaimInput{Indefinite: true}); code(err) != "invalid" {
 		t.Fatalf("indefinite without purpose: %v", err)
 	}
-	c, err := svc.Claim(ctx, "andi", "dev-003", envlock.ClaimInput{Indefinite: true, Purpose: "integrasi payment gateway",
+	c, err := svc.Claim(ctx, "andi", "dev-003", patok.ClaimInput{Indefinite: true, Purpose: "integrasi payment gateway",
 		Members: []string{"@budi", "Budi", " citra ", "andi", ""}})
 	if err != nil {
 		t.Fatal(err)
@@ -347,7 +347,7 @@ func TestIndefiniteClaim(t *testing.T) {
 	rec.mu.Lock()
 	var still int
 	for _, ev := range rec.events {
-		if ev.Kind == envlock.EventStillHeld {
+		if ev.Kind == patok.EventStillHeld {
 			still++
 		}
 	}
@@ -357,10 +357,10 @@ func TestIndefiniteClaim(t *testing.T) {
 	}
 
 	// Counts toward the per-user limit like any other claim.
-	if _, err := svc.Claim(ctx, "andi", "dev-004", envlock.ClaimInput{}); err != nil {
+	if _, err := svc.Claim(ctx, "andi", "dev-004", patok.ClaimInput{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Claim(ctx, "andi", "dev-005", envlock.ClaimInput{}); code(err) != "limit_reached" {
+	if _, err := svc.Claim(ctx, "andi", "dev-005", patok.ClaimInput{}); code(err) != "limit_reached" {
 		t.Fatalf("limit with indefinite: %v", err)
 	}
 
@@ -381,9 +381,9 @@ func TestIndefiniteDisabledByPolicy(t *testing.T) {
 	svc, _, _ := setup(t)
 	pool, _ := pgxpool.New(context.Background(), url)
 	defer pool.Close()
-	off := envlock.NewService(pool, envlock.Policy{DefaultClaim: time.Hour, MaxClaim: 2 * time.Hour, MaxClaimsPerGroup: 2}, nil, "")
+	off := patok.NewService(pool, patok.Policy{DefaultClaim: time.Hour, MaxClaim: 2 * time.Hour, MaxClaimsPerGroup: 2}, nil, "")
 	_ = svc
-	if _, err := off.Claim(context.Background(), "andi", "dev-001", envlock.ClaimInput{Indefinite: true, Purpose: "x"}); code(err) != "forbidden" {
+	if _, err := off.Claim(context.Background(), "andi", "dev-001", patok.ClaimInput{Indefinite: true, Purpose: "x"}); code(err) != "forbidden" {
 		t.Fatalf("want forbidden, got %v", err)
 	}
 }
@@ -393,16 +393,16 @@ func TestMembersCanDeploy(t *testing.T) {
 	ctx := context.Background()
 	isAdmin := func(string) bool { return false }
 
-	if _, err := svc.Claim(ctx, "andi", "dev-eva-002", envlock.ClaimInput{Indefinite: true, Purpose: "sprint EVA",
+	if _, err := svc.Claim(ctx, "andi", "dev-eva-002", patok.ClaimInput{Indefinite: true, Purpose: "sprint EVA",
 		Members: []string{"budi"}}); err != nil {
 		t.Fatal(err)
 	}
-	res, err := svc.CICheck(ctx, envlock.CICheckInput{Env: "dev-eva-002", User: "BUDI"}, isAdmin)
+	res, err := svc.CICheck(ctx, patok.CICheckInput{Env: "dev-eva-002", User: "BUDI"}, isAdmin)
 	if err != nil || res.Action != "owned" {
 		t.Fatalf("member deploy: %+v %v", res, err)
 	}
-	_, err = svc.CICheck(ctx, envlock.CICheckInput{Env: "dev-eva-002", User: "citra"}, isAdmin)
-	var de *envlock.Error
+	_, err = svc.CICheck(ctx, patok.CICheckInput{Env: "dev-eva-002", User: "citra"}, isAdmin)
+	var de *patok.Error
 	if !errors.As(err, &de) || de.Code != "env_held" {
 		t.Fatalf("non-member: %v", err)
 	}
@@ -419,7 +419,7 @@ func TestMembersCanDeploy(t *testing.T) {
 	if _, err := svc.UpdateMembers(ctx, "andi", "dev-eva-002", []string{"budi", "citra"}, false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.CICheck(ctx, envlock.CICheckInput{Env: "dev-eva-002", User: "citra"}, isAdmin); err != nil {
+	if _, err := svc.CICheck(ctx, patok.CICheckInput{Env: "dev-eva-002", User: "citra"}, isAdmin); err != nil {
 		t.Fatalf("citra after being added: %v", err)
 	}
 	if _, err := svc.UpdateMembers(ctx, "andi", "dev-eva-002", []string{"bad user!"}, false); code(err) != "invalid" {

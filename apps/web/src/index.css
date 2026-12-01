@@ -28,7 +28,7 @@
       radial-gradient(58rem 32rem at 110% -10%, color-mix(in oklch, var(--brand-sand) 75%, transparent), transparent 62%),
       radial-gradient(64rem 42rem at 50% 118%, color-mix(in oklch, var(--color-primary) 14%, transparent), transparent 70%);
   }
-  [data-theme='envlock-dark'] {
+  [data-theme='patok-dark'] {
     --page-bg:
       radial-gradient(70rem 36rem at -10% -12%, color-mix(in oklch, var(--color-primary) 18%, transparent), transparent 62%),
       radial-gradient(56rem 30rem at 110% -8%, color-mix(in oklch, var(--brand-sand) 9%, transparent), transparent 60%),
@@ -141,7 +141,7 @@
     0 1px 2px -1px color-mix(in oklch, var(--color-base-content) 10%, transparent),
     0 10px 30px -18px color-mix(in oklch, var(--color-base-content) 22%, transparent);
 }
-[data-theme='envlock-dark'] .surface {
+[data-theme='patok-dark'] .surface {
   background-image: linear-gradient(
     180deg,
     color-mix(in oklch, var(--color-base-100) 92%, white) 0%,
@@ -373,6 +373,81 @@
 }
 .dot-ping {
   animation: dot-ping 1.6s var(--ease) infinite;
+}
+
+/* ---------------------------------------------------------------- login */
+/* The login page gets a stronger version of the page gradient: an olive wash from the top
+   left, sand from the top right, deep olive pooling in the bottom left. */
+.login-bg {
+  isolation: isolate;
+  background-color: var(--color-base-200);
+  background-image:
+    radial-gradient(48rem 34rem at 0% 0%, color-mix(in oklch, var(--color-primary) 34%, transparent), transparent 70%),
+    radial-gradient(44rem 30rem at 100% 0%, color-mix(in oklch, var(--brand-sand) 85%, transparent), transparent 70%),
+    radial-gradient(52rem 36rem at 0% 100%, color-mix(in oklch, var(--color-primary) 26%, transparent), transparent 72%),
+    radial-gradient(40rem 30rem at 100% 100%, color-mix(in oklch, var(--brand-sand) 45%, transparent), transparent 70%);
+}
+[data-theme='patok-dark'] .login-bg {
+  background-image:
+    radial-gradient(48rem 34rem at 0% 0%, color-mix(in oklch, var(--color-primary) 22%, transparent), transparent 70%),
+    radial-gradient(44rem 30rem at 100% 0%, color-mix(in oklch, var(--brand-sand) 10%, transparent), transparent 70%),
+    radial-gradient(52rem 36rem at 0% 100%, color-mix(in oklch, var(--color-primary) 16%, transparent), transparent 72%);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) .login-bg {
+    background-image:
+      radial-gradient(48rem 34rem at 0% 0%, color-mix(in oklch, var(--color-primary) 22%, transparent), transparent 70%),
+      radial-gradient(44rem 30rem at 100% 0%, color-mix(in oklch, var(--brand-sand) 10%, transparent), transparent 70%),
+      radial-gradient(52rem 36rem at 0% 100%, color-mix(in oklch, var(--color-primary) 16%, transparent), transparent 72%);
+  }
+}
+/* Big, faint field-map contours in two corners of the page. */
+.login-topo {
+  position: absolute;
+  z-index: -1;
+  width: min(70rem, 110vw);
+  color: var(--color-primary);
+  opacity: 0.22;
+  pointer-events: none;
+}
+.login-topo .env-topo {
+  position: static;
+  width: 100%;
+  opacity: 1;
+  color: inherit;
+  -webkit-mask-image: radial-gradient(70% 90% at 100% 0%, #000 35%, transparent 75%);
+  mask-image: radial-gradient(70% 90% at 100% 0%, #000 35%, transparent 75%);
+}
+.login-topo--tr {
+  top: -4rem;
+  right: -6rem;
+}
+.login-topo--bl {
+  bottom: -6rem;
+  left: -8rem;
+  transform: rotate(180deg);
+}
+/* The card: a claim ticket with the app's name in outline behind it. */
+.login-card {
+  box-shadow:
+    inset 0 1px 0 0 color-mix(in oklch, white 70%, transparent),
+    0 2px 6px -2px color-mix(in oklch, var(--color-base-content) 10%, transparent),
+    0 40px 80px -36px color-mix(in oklch, var(--color-primary) 55%, transparent);
+}
+/* The app's name, huge and in outline, bleeding off the bottom right of the page. */
+.login-word {
+  position: absolute;
+  z-index: -1;
+  right: -0.06em;
+  bottom: -0.22em;
+  font-size: clamp(7rem, 24vw, 22rem);
+  line-height: 1;
+  font-weight: 800;
+  letter-spacing: -0.05em;
+  color: color-mix(in oklch, var(--color-primary) 4%, transparent);
+  -webkit-text-stroke: 1.5px color-mix(in oklch, var(--color-primary) 32%, transparent);
+  pointer-events: none;
+  user-select: none;
 }
 
 /* ---------------------------------------------------------------- scroll list */

@@ -1,4 +1,4 @@
-package envlock
+package patok
 
 type EventKind string
 

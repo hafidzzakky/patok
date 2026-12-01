@@ -46,7 +46,7 @@ type Config struct {
 func Load() (*Config, error) {
 	c := &Config{
 		Port:               env("PORT", "8080"),
-		DatabaseURL:        env("DATABASE_URL", "postgres://envlock:envlock@localhost:5432/envlock?sslmode=disable"),
+		DatabaseURL:        env("DATABASE_URL", "postgres://patok:patok@localhost:5432/patok?sslmode=disable"),
 		PublicURL:          strings.TrimRight(env("PUBLIC_URL", "http://localhost:8080"), "/"),
 		WebDir:             env("WEB_DIR", ""),
 		AuthMode:           env("AUTH_MODE", "gitlab"),

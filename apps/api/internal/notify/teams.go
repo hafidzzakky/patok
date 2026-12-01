@@ -1,4 +1,4 @@
-// Package notify posts envlock events to Microsoft Teams through a Workflows
+// Package notify posts Patok events to Microsoft Teams through a Workflows
 // ("Post to a channel when a webhook request is received") webhook.
 package notify
 
@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hafidzzakky/hantam/apps/api/internal/envlock"
+	"github.com/hafidzzakky/patok/apps/api/internal/patok"
 )
 
 type Teams struct {
@@ -24,7 +24,7 @@ func NewTeams(dashboardURL string) *Teams {
 	return &Teams{DashboardURL: dashboardURL, Client: &http.Client{Timeout: 10 * time.Second}}
 }
 
-func (t *Teams) Notify(ctx context.Context, webhookURL string, ev envlock.Event) {
+func (t *Teams) Notify(ctx context.Context, webhookURL string, ev patok.Event) {
 	body, err := json.Marshal(t.message(ev))
 	if err != nil {
 		slog.Error("teams: marshal", "err", err)
@@ -47,7 +47,7 @@ func (t *Teams) Notify(ctx context.Context, webhookURL string, ev envlock.Event)
 	}
 }
 
-func (t *Teams) message(ev envlock.Event) map[string]any {
+func (t *Teams) message(ev patok.Event) map[string]any {
 	title, color, facts := describe(ev)
 
 	body := []any{
@@ -57,7 +57,7 @@ func (t *Teams) message(ev envlock.Event) map[string]any {
 		body = append(body, map[string]any{"type": "FactSet", "facts": facts})
 	}
 	actions := []any{
-		map[string]any{"type": "Action.OpenUrl", "title": "Buka dashboard", "url": t.DashboardURL + "/env/" + ev.Env},
+		map[string]any{"type": "Action.OpenUrl", "title": "Buka di Patok", "url": t.DashboardURL + "/env/" + ev.Env},
 	}
 	if ev.PipelineURL != "" {
 		actions = append(actions, map[string]any{"type": "Action.OpenUrl", "title": "Lihat pipeline", "url": ev.PipelineURL})
@@ -82,7 +82,7 @@ func fact(title, value string) map[string]string {
 	return map[string]string{"title": title, "value": value}
 }
 
-func describe(ev envlock.Event) (title, color string, facts []map[string]string) {
+func describe(ev patok.Event) (title, color string, facts []map[string]string) {
 	until := func() string {
 		if ev.Claim == nil {
 			return "-"
@@ -99,7 +99,7 @@ func describe(ev envlock.Event) (title, color string, facts []map[string]string)
 		return ev.Claim.Branch
 	}
 	switch ev.Kind {
-	case envlock.EventClaimed:
+	case patok.EventClaimed:
 		facts := []map[string]string{fact("Branch", branch()), fact("Sampai", until())}
 		if ev.Claim != nil && ev.Claim.Purpose != "" {
 			facts = append(facts, fact("Keperluan", ev.Claim.Purpose))
@@ -108,18 +108,18 @@ func describe(ev envlock.Event) (title, color string, facts []map[string]string)
 			facts = append(facts, fact("Anggota", "@"+strings.Join(ev.Claim.Members, ", @")))
 		}
 		return fmt.Sprintf("🔒 %s di-claim oleh @%s", ev.Env, ev.Actor), "Accent", facts
-	case envlock.EventReleased:
+	case patok.EventReleased:
 		t := fmt.Sprintf("✅ %s sekarang kosong", ev.Env)
 		if ev.Claim != nil && ev.Claim.Username != ev.Actor {
 			t = fmt.Sprintf("✅ %s dilepas paksa oleh @%s (sebelumnya @%s)", ev.Env, ev.Actor, ev.Claim.Username)
 		}
 		return t, "Good", nil
-	case envlock.EventExpired:
+	case patok.EventExpired:
 		return fmt.Sprintf("⌛ Claim @%s di %s habis, env sekarang kosong", ev.Actor, ev.Env), "Good", nil
-	case envlock.EventExpiring:
+	case patok.EventExpiring:
 		return fmt.Sprintf("⏰ @%s, claim kamu di %s habis %s. Extend di dashboard kalau masih dipakai.",
 			ev.Actor, ev.Env, until()), "Warning", nil
-	case envlock.EventStillHeld:
+	case patok.EventStillHeld:
 		since := "-"
 		if ev.Claim != nil {
 			since = ev.Claim.StartedAt.Local().Format("02 Jan 15:04")
@@ -130,7 +130,7 @@ func describe(ev envlock.Event) (title, color string, facts []map[string]string)
 		}
 		return fmt.Sprintf("♾️ @%s masih memegang %s tanpa batas waktu. Lepas di dashboard kalau sudah selesai.", ev.Actor, ev.Env),
 			"Warning", []map[string]string{fact("Sejak", since), fact("Keperluan", purpose), fact("Branch", branch())}
-	case envlock.EventDeployed:
+	case patok.EventDeployed:
 		icon, color := "🚀", "Default"
 		if ev.Status == "failed" {
 			icon, color = "❌", "Attention"
@@ -141,7 +141,7 @@ func describe(ev envlock.Event) (title, color string, facts []map[string]string)
 		}
 		return fmt.Sprintf("%s @%s deploy ke %s (%s)", icon, ev.Actor, ev.Env, ev.Status), color,
 			[]map[string]string{fact("Project", ev.Project), fact("Ref", ev.Ref), fact("Commit", sha)}
-	case envlock.EventForced:
+	case patok.EventForced:
 		holder := "-"
 		if ev.Claim != nil {
 			holder = "@" + ev.Claim.Username

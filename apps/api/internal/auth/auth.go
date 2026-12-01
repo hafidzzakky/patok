@@ -19,12 +19,12 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"golang.org/x/oauth2"
 
-	"github.com/hafidzzakky/hantam/apps/api/internal/config"
+	"github.com/hafidzzakky/patok/apps/api/internal/config"
 )
 
 const (
-	sessionCookie = "envlock_session"
-	stateCookie   = "envlock_oauth_state"
+	sessionCookie = "patok_session"
+	stateCookie   = "patok_oauth_state"
 	sessionTTL    = 7 * 24 * time.Hour
 	userKey       = "user"
 )
@@ -186,8 +186,9 @@ func (a *Auth) RequireUser(c *fiber.Ctx) error {
 // RequireCSRF blocks cross-site state-changing requests: browsers always send this
 // custom header only from same-origin JS (fetch adds it in apps/web/src/api/client.ts).
 func RequireCSRF(c *fiber.Ctx) error {
-	if c.Method() != fiber.MethodGet && c.Get("X-Requested-With") != "envlock" {
-		return c.Status(http.StatusForbidden).JSON(fiber.Map{"code": "csrf", "message": "missing X-Requested-With header"})
+	// "envlock" is still accepted for tabs left open from before the rename to Patok.
+	if h := c.Get("X-Requested-With"); c.Method() != fiber.MethodGet && h != "patok" && h != "envlock" {
+		return c.Status(http.StatusForbidden).JSON(fiber.Map{"code": "csrf", "message": "missing X-Requested-With: patok header"})
 	}
 	return c.Next()
 }

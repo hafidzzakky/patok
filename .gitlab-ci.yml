@@ -1,4 +1,4 @@
-# CI for Env Lock itself (once this repo lives in your GitLab).
+# CI for Patok itself (once this repo lives in your GitLab).
 stages: [test, build]
 
 api:test:
@@ -8,10 +8,10 @@ api:test:
     - name: postgres:16-alpine
       alias: postgres
   variables:
-    POSTGRES_USER: envlock
-    POSTGRES_PASSWORD: envlock
-    POSTGRES_DB: envlock_test
-    TEST_DATABASE_URL: postgres://envlock:envlock@postgres:5432/envlock_test?sslmode=disable
+    POSTGRES_USER: patok
+    POSTGRES_PASSWORD: patok
+    POSTGRES_DB: patok_test
+    TEST_DATABASE_URL: postgres://patok:patok@postgres:5432/patok_test?sslmode=disable
   script:
     - cd apps/api
     - test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)

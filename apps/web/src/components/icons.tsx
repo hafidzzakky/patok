@@ -151,3 +151,12 @@ export const AlertCircleIcon = (p: P) => (
     <path d="M12 7.5v5.5M12 16.5h.01" />
   </svg>
 )
+/** Patok: a stake driven into the ground with a small flag, the app's mark. */
+export const PatokIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M9 3v15" />
+    <path d="M9 4h8.5l-2 3 2 3H9" fill="currentColor" fillOpacity={0.18} />
+    <path d="m7 18 2 3 2-3" />
+    <path d="M4 21h12" />
+  </svg>
+)

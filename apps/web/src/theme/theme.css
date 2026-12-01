@@ -48,7 +48,7 @@
 
 /* ---------------------------------------------------------------- LIGHT */
 @plugin "daisyui/theme" {
-  name: 'envlock';
+  name: 'patok';
   default: true;
   color-scheme: light;
 
@@ -88,7 +88,7 @@
 
 /* ---------------------------------------------------------------- DARK */
 @plugin "daisyui/theme" {
-  name: 'envlock-dark';
+  name: 'patok-dark';
   prefersdark: true;
   color-scheme: dark;
 
