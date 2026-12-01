@@ -18,7 +18,7 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
     headers: {
       'Content-Type': 'application/json',
       // Required by the API on every non-GET request (CSRF guard).
-      'X-Requested-With': 'envlock',
+      'X-Requested-With': 'patok',
       ...init.headers,
     },
   })

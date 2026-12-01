@@ -3,14 +3,16 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🔒</text></svg>" />
-    <title>Env Lock</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27 fill=%27none%27 stroke=%27%234f5a2b%27 stroke-width=%272.2%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27%3E%3Cpath d=%27M9 3v15%27/%3E%3Cpath d=%27M9 4h8.5l-2 3 2 3H9%27 fill=%27%234f5a2b%27 fill-opacity=%27.35%27/%3E%3Cpath d=%27m7 18 2 3 2-3%27/%3E%3Cpath d=%27M4 21h12%27/%3E%3C/svg%3E" />
+    <title>Patok</title>
     <script>
       // Apply saved theme before first paint to avoid a flash (see src/theme/brands.ts).
       try {
-        var m = localStorage.getItem('envlock.mode'), b = localStorage.getItem('envlock.brand')
-        if (m === 'light') document.documentElement.setAttribute('data-theme', 'envlock')
-        if (m === 'dark') document.documentElement.setAttribute('data-theme', 'envlock-dark')
+        // Falls back to the keys saved before the rename to Patok.
+        var m = localStorage.getItem('patok.mode') || localStorage.getItem('envlock.mode'),
+          b = localStorage.getItem('patok.brand') || localStorage.getItem('envlock.brand')
+        if (m === 'light') document.documentElement.setAttribute('data-theme', 'patok')
+        if (m === 'dark') document.documentElement.setAttribute('data-theme', 'patok-dark')
         if (b === 'blue' || b === 'teal' || b === 'graphite') document.documentElement.setAttribute('data-brand', b)
       } catch (e) {}
     </script>

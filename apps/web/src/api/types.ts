@@ -1,4 +1,4 @@
-// Mirrors the JSON returned by apps/api (internal/envlock/models.go).
+// Mirrors the JSON returned by apps/api (internal/patok/models.go).
 
 export interface User {
   username: string

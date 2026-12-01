@@ -13,12 +13,12 @@ WORKDIR /src
 COPY apps/api/go.mod apps/api/go.sum ./
 RUN go mod download
 COPY apps/api/ ./
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /envlock ./cmd/server
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /patok ./cmd/server
 
 FROM gcr.io/distroless/static-debian12:nonroot
-COPY --from=api /envlock /envlock
+COPY --from=api /patok /patok
 COPY --from=web /web/dist /web
 ENV WEB_DIR=/web PORT=8080 TZ=Asia/Jakarta
 EXPOSE 8080
 USER nonroot
-ENTRYPOINT ["/envlock"]
+ENTRYPOINT ["/patok"]

@@ -1,4 +1,4 @@
-// Package httpapi wires the HTTP routes onto the envlock service.
+// Package httpapi wires the HTTP routes onto the patok service.
 package httpapi
 
 import (
@@ -15,15 +15,15 @@ import (
 	"github.com/gofiber/fiber/v2/middleware/recover"
 
 	"github.com/hafidzzakky/hantam/apps/api/internal/auth"
-	"github.com/hafidzzakky/hantam/apps/api/internal/envlock"
+	"github.com/hafidzzakky/hantam/apps/api/internal/patok"
 )
 
 type Server struct {
-	svc  *envlock.Service
+	svc  *patok.Service
 	auth *auth.Auth
 }
 
-func New(svc *envlock.Service, a *auth.Auth, webDir string) *fiber.App {
+func New(svc *patok.Service, a *auth.Auth, webDir string) *fiber.App {
 	app := fiber.New(fiber.Config{ErrorHandler: errorHandler, DisableStartupMessage: true})
 	app.Use(recover.New())
 	app.Use(logger.New(logger.Config{Next: func(c *fiber.Ctx) bool { return c.Path() == "/healthz" }}))
@@ -72,7 +72,7 @@ func serveSPA(app *fiber.App, dir string) {
 }
 
 func errorHandler(c *fiber.Ctx, err error) error {
-	var de *envlock.Error
+	var de *patok.Error
 	if errors.As(err, &de) {
 		return c.Status(de.Status).JSON(de)
 	}
@@ -85,7 +85,7 @@ func errorHandler(c *fiber.Ctx, err error) error {
 }
 
 func bad(msg string) error {
-	return &envlock.Error{Status: http.StatusBadRequest, Code: "invalid", Message: msg}
+	return &patok.Error{Status: http.StatusBadRequest, Code: "invalid", Message: msg}
 }
 
 // ---------------------------------------------------------------- user routes
@@ -153,7 +153,7 @@ func (s *Server) claim(c *fiber.Ctx) error {
 	if err := c.BodyParser(&b); err != nil {
 		return bad("body tidak valid")
 	}
-	cl, err := s.svc.Claim(c.Context(), auth.CurrentUser(c).Username, c.Params("name"), envlock.ClaimInput{
+	cl, err := s.svc.Claim(c.Context(), auth.CurrentUser(c).Username, c.Params("name"), patok.ClaimInput{
 		Duration: time.Duration(b.DurationMinutes) * time.Minute, Indefinite: b.Indefinite,
 		Branch: b.Branch, Purpose: b.Purpose, Members: b.Members, Source: "web",
 	})
@@ -202,7 +202,7 @@ func (s *Server) members(c *fiber.Ctx) error {
 // ---------------------------------------------------------------- admin routes
 
 func (s *Server) upsertGroup(c *fiber.Ctx) error {
-	var in envlock.GroupInput
+	var in patok.GroupInput
 	if err := c.BodyParser(&in); err != nil {
 		return bad("body tidak valid")
 	}
@@ -214,7 +214,7 @@ func (s *Server) upsertGroup(c *fiber.Ctx) error {
 }
 
 func (s *Server) createEnv(c *fiber.Ctx) error {
-	var in envlock.EnvironmentInput
+	var in patok.EnvironmentInput
 	if err := c.BodyParser(&in); err != nil {
 		return bad("body tidak valid")
 	}
@@ -226,7 +226,7 @@ func (s *Server) createEnv(c *fiber.Ctx) error {
 }
 
 func (s *Server) updateEnv(c *fiber.Ctx) error {
-	var in envlock.EnvironmentInput
+	var in patok.EnvironmentInput
 	if err := c.BodyParser(&in); err != nil {
 		return bad("body tidak valid")
 	}
@@ -240,7 +240,7 @@ func (s *Server) updateEnv(c *fiber.Ctx) error {
 // ---------------------------------------------------------------- CI routes
 
 func (s *Server) ciCheck(c *fiber.Ctx) error {
-	var in envlock.CICheckInput
+	var in patok.CICheckInput
 	if err := c.BodyParser(&in); err != nil {
 		return bad("body tidak valid")
 	}
@@ -252,7 +252,7 @@ func (s *Server) ciCheck(c *fiber.Ctx) error {
 }
 
 func (s *Server) ciDeployment(c *fiber.Ctx) error {
-	var in envlock.DeploymentInput
+	var in patok.DeploymentInput
 	if err := c.BodyParser(&in); err != nil {
 		return bad("body tidak valid")
 	}

@@ -2,7 +2,7 @@ import { NavLink, Outlet } from 'react-router-dom'
 import { useLogout } from '../api/queries'
 import type { User } from '../api/types'
 import { Avatar } from './Avatar'
-import { LockIcon } from './icons'
+import { PatokIcon } from './icons'
 import { ThemeMenu } from './ThemeMenu'
 
 // Current page: the word darkens and gets a 2px bar under it; no pill.
@@ -21,8 +21,8 @@ export function Layout({ user }: { user: User }) {
       <header className="sticky top-0 z-30 border-b border-base-content/8 bg-base-100/70 backdrop-blur-md backdrop-saturate-150">
         <div className="mx-auto flex h-14 max-w-7xl items-center gap-6 px-4 sm:px-6">
           <NavLink to="/" className="flex shrink-0 items-center gap-2 font-semibold tracking-tight">
-            <LockIcon width={18} height={18} />
-            Env Lock
+            <PatokIcon width={20} height={20} className="text-primary" />
+            Patok
           </NavLink>
           <nav className="hidden items-center gap-6 sm:flex" aria-label="Utama">
             <NavLink to="/" end className={navLink}>

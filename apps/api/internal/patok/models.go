@@ -1,6 +1,6 @@
-// Package envlock holds the domain logic: who holds which environment, until when,
+// Package patok holds the domain logic: who holds which environment, until when,
 // and whether a CI deployment is allowed to proceed.
-package envlock
+package patok
 
 import (
 	"fmt"

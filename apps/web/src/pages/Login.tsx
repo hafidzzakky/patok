@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { loginUrl } from '../api/auth'
 import { useAuthMode } from '../api/queries'
-import { GitLabIcon, LockIcon } from '../components/icons'
+import { GitLabIcon, PatokIcon } from '../components/icons'
 
 export function Login() {
   const mode = useAuthMode()
@@ -11,10 +11,10 @@ export function Login() {
     <div className="grid min-h-screen place-items-center p-4">
       <div className="w-full max-w-sm">
         <p className="flex items-center gap-2 font-semibold tracking-tight">
-          <LockIcon width={18} height={18} /> Env Lock
+          <PatokIcon width={20} height={20} className="text-primary" /> Patok
         </p>
         <h1 className="mt-6 text-2xl font-semibold tracking-tight">Masuk</h1>
-        <p className="mt-1 text-base-content/60">Claim environment dev sebelum deploy, supaya tidak saling timpa.</p>
+        <p className="mt-1 text-base-content/60">Patok environment dev sebelum deploy, supaya tidak saling timpa.</p>
 
         <div className="mt-8">
           {mode.data?.mode === 'dev' ? (

@@ -1,4 +1,6 @@
-# Env Lock
+# Patok
+
+> **patok** (n.) — tanda batas yang ditancapkan untuk menandai "ini punyaku". Patok env dev sebelum deploy.
 
 Tahu siapa yang sedang memakai environment dev (`dev-001`…`dev-005`, `dev-eva-001`…`dev-eva-005`, dan yang menyusul), dan **cegah deploy saling timpa** langsung di pipeline GitLab.
 
@@ -7,7 +9,7 @@ Tahu siapa yang sedang memakai environment dev (`dev-001`…`dev-005`, `dev-eva-
 ## Cara kerjanya
 
 ```
-GitLab CI deploy job ──► /ci/check ──► Env Lock API (Go + Fiber) ◄── Dashboard (Vite + React + TanStack Query)
+GitLab CI deploy job ──► /ci/check ──► Patok API (Go + Fiber) ◄── Dashboard (Vite + React + TanStack Query)
         │                                  │        │
         └─► /ci/deployments ───────────────┘   PostgreSQL     └──► MS Teams (Workflows webhook)
 ```
@@ -17,7 +19,7 @@ GitLab CI deploy job ──► /ci/check ──► Env Lock API (Go + Fiber) ◄
 | Env kosong | **Otomatis di-claim** untuk `GITLAB_USER_LOGIN` (default 4 jam), deploy lanjut |
 | Env dipegang orang yang sama, atau kamu **anggota tim** di claim itu | Deploy lanjut |
 | Env dipegang orang lain | **Job gagal**: *"dev-001 sedang dipakai @citra (feat/onboarding-v2) sampai 18:45"* |
-| `ENVLOCK_FORCE=true` oleh admin | Deploy lanjut, tercatat di audit log + diumumkan di Teams |
+| `PATOK_FORCE=true` oleh admin | Deploy lanjut, tercatat di audit log + diumumkan di Teams |
 
 Aturan claim:
 - Claim biasa punya batas waktu (default 4 jam, maksimal 12 jam) dan **dilepas otomatis** saat habis.
@@ -71,14 +73,14 @@ Semua warna diatur di satu file: [`apps/web/src/theme/theme.css`](apps/web/src/t
 ```
 apps/api/            Go 1.24 + Fiber v2 + pgx (Postgres)
   cmd/server/        entrypoint
-  internal/envlock/  logika domain: claim, extend, release, CI check, sweeper (+ integration test)
+  internal/patok/  logika domain: claim, extend, release, CI check, sweeper (+ integration test)
   internal/auth/     GitLab OAuth, session cookie (JWT), CI token, CSRF guard
   internal/httpapi/  route HTTP
   internal/notify/   kartu Adaptive Card ke MS Teams
   internal/db/       migrasi SQL (embedded, dijalankan otomatis saat start)
 apps/web/            Vite + React 19 + TanStack Query v5 + React Router + Tailwind v4 + daisyUI v5
   src/theme/         tema terpusat (warna brand, light/dark, preset)
-ci/envlock.yml       template GitLab CI untuk di-include repo aplikasi
+ci/patok.yml       template GitLab CI untuk di-include repo aplikasi
 deploy/k8s/          contoh manifest Kubernetes
 Dockerfile           satu image: API sekaligus menyajikan web
 ```
@@ -102,7 +104,7 @@ Menjalankan test (butuh Postgres):
 
 ```bash
 cd apps/api
-TEST_DATABASE_URL='postgres://envlock:envlock@localhost:5432/envlock_test?sslmode=disable' go test -p 1 ./...
+TEST_DATABASE_URL='postgres://patok:patok@localhost:5432/patok_test?sslmode=disable' go test -p 1 ./...
 ```
 
 Simulasi pipeline:
@@ -116,13 +118,13 @@ curl -H 'Authorization: Bearer dev-ci-token' -H 'Content-Type: application/json'
 
 | Variabel | Default | Keterangan |
 |---|---|---|
-| `DATABASE_URL` | `postgres://envlock:envlock@localhost:5432/envlock?sslmode=disable` | |
+| `DATABASE_URL` | `postgres://patok:patok@localhost:5432/patok?sslmode=disable` | |
 | `PUBLIC_URL` | `http://localhost:8080` | URL publik; dipakai untuk callback OAuth dan link di Teams |
 | `AUTH_MODE` | `gitlab` | `gitlab` atau `dev` (**jangan dipakai di server bersama**) |
 | `GITLAB_URL` | — | URL GitLab self-hosted, mis. `https://gitlab.kantor.internal` |
 | `GITLAB_CLIENT_ID` / `GITLAB_CLIENT_SECRET` | — | Dari GitLab → Admin → Applications (scope `read_user`, callback `PUBLIC_URL/auth/callback`) |
 | `SESSION_SECRET` | — | String acak panjang (`openssl rand -hex 32`) |
-| `CI_TOKEN` | — | Token yang dikirim pipeline; simpan juga sebagai `ENVLOCK_TOKEN` di GitLab |
+| `CI_TOKEN` | — | Token yang dikirim pipeline; simpan juga sebagai `PATOK_TOKEN` di GitLab |
 | `ADMIN_USERS` | — | Username GitLab dipisah koma; boleh force deploy, lepas paksa, kelola env |
 | `TEAMS_WEBHOOK_URL` | — | Webhook default; tiap group bisa punya webhook sendiri (halaman Admin) |
 | `DEFAULT_CLAIM_MINUTES` / `MAX_CLAIM_MINUTES` | `240` / `720` | |
@@ -133,21 +135,32 @@ curl -H 'Authorization: Bearer dev-ci-token' -H 'Content-Type: application/json'
 | `TZ` | — | Set `Asia/Jakarta` supaya jam di pesan CI/Teams sesuai WIB |
 | `WEB_DIR` | — | Folder hasil build web (sudah diset di Docker image) |
 
+## Pindah dari Env Lock
+
+Aplikasi ini sebelumnya bernama **Env Lock**. Yang lama tetap jalan:
+
+- Repo yang meng-include `/ci/envlock.yml` dan memakai `.envlock-deploy` tetap berfungsi; file itu sekarang hanya meneruskan ke `/ci/patok.yml`. Ganti ke nama baru kapan saja.
+- Variabel CI lama (`ENVLOCK_URL`, `ENVLOCK_TOKEN`, `ENVLOCK_FORCE`, ...) masih dibaca; variabel `PATOK_*` dipakai kalau keduanya ada.
+- Annotation namespace Kubernetes kini `patok/*` (sebelumnya `envlock/*`).
+- Cookie sesi berganti nama, jadi semua orang perlu login ulang sekali setelah deploy versi ini.
+- Header CSRF lama (`X-Requested-With: envlock`) masih diterima, supaya tab yang terbuka sebelum deploy tidak error; bisa dihapus di rilis berikutnya.
+- Pilihan tema per pengguna (mode dan warna) dibaca dari kunci lama bila belum ada yang baru.
+
 ## Memasang di GitLab (self-hosted)
 
-1. **Buat OAuth application** di GitLab (Admin Area → Applications, atau di group): scope `read_user`, redirect URI `https://<envlock-host>/auth/callback`.
-2. **Deploy** image ini ke cluster (lihat `deploy/k8s/envlock.yaml`) dengan Postgres yang sudah ada.
-3. **Pasang CI/CD variable di level group** (Minerva & EVA): `ENVLOCK_URL` dan `ENVLOCK_TOKEN` (masked).
+1. **Buat OAuth application** di GitLab (Admin Area → Applications, atau di group): scope `read_user`, redirect URI `https://<patok-host>/auth/callback`.
+2. **Deploy** image ini ke cluster (lihat `deploy/k8s/patok.yaml`) dengan Postgres yang sudah ada.
+3. **Pasang CI/CD variable di level group** (Minerva & EVA): `PATOK_URL` dan `PATOK_TOKEN` (masked).
 4. **Di setiap repo aplikasi**, include template lalu extend job deploy:
 
 ```yaml
 include:
-  - project: 'platform/envlock'
+  - project: 'platform/patok'
     ref: main
-    file: '/ci/envlock.yml'
+    file: '/ci/patok.yml'
 
 deploy:dev:
-  extends: .envlock-deploy
+  extends: .patok-deploy
   stage: deploy
   when: manual
   variables:
@@ -160,13 +173,13 @@ Kalau job sudah punya `before_script`/`after_script` sendiri, sisipkan bagiannya
 
 ```yaml
   before_script:
-    - !reference [.envlock-scripts, check]
+    - !reference [.patok-scripts, check]
     - ...langkah kamu
   after_script:
-    - !reference [.envlock-scripts, report]
+    - !reference [.patok-scripts, report]
 ```
 
-`.envlock-deploy` juga memasang `resource_group: envlock-$TARGET_ENV`, sehingga GitLab tidak menjalankan dua deploy ke env yang sama secara bersamaan.
+`.patok-deploy` juga memasang `resource_group: patok-$TARGET_ENV`, sehingga GitLab tidak menjalankan dua deploy ke env yang sama secara bersamaan.
 
 ## Notifikasi MS Teams
 
@@ -187,11 +200,11 @@ Event yang dikirim: claim, release, claim habis, pengingat hampir habis, penging
 | PUT/POST/PATCH | `/api/admin/groups/:slug`, `/api/admin/environments[/:name]` | session admin |
 | POST | `/ci/check`, `/ci/deployments` | `Authorization: Bearer $CI_TOKEN` |
 
-Request `POST/PUT/PATCH` dari browser wajib membawa header `X-Requested-With: envlock` (proteksi CSRF; sudah ditangani `apps/web/src/api/client.ts`).
+Request `POST/PUT/PATCH` dari browser wajib membawa header `X-Requested-With: patok` (proteksi CSRF; sudah ditangani `apps/web/src/api/client.ts`).
 
 ## Rencana berikutnya
 
 - Antrean: masuk antrean saat semua env di satu group penuh, lalu dapat notifikasi saat ada yang kosong.
-- Bot Teams interaktif (`@envlock claim dev-003 3h`), butuh registrasi Azure Bot.
+- Bot Teams interaktif (`@patok claim dev-003 3h`), butuh registrasi Azure Bot.
 - Sinkronisasi daftar env dari label namespace Kubernetes.
 - Ephemeral environment per merge request.

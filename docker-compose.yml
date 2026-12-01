@@ -3,12 +3,12 @@ services:
   postgres:
     image: postgres:16-alpine
     environment:
-      POSTGRES_USER: envlock
-      POSTGRES_PASSWORD: envlock
-      POSTGRES_DB: envlock
+      POSTGRES_USER: patok
+      POSTGRES_PASSWORD: patok
+      POSTGRES_DB: patok
     ports:
       - "5432:5432"
     volumes:
-      - envlock-pg:/var/lib/postgresql/data
+      - patok-pg:/var/lib/postgresql/data
 volumes:
-  envlock-pg:
+  patok-pg:

@@ -12,9 +12,9 @@ import (
 	"github.com/hafidzzakky/hantam/apps/api/internal/auth"
 	"github.com/hafidzzakky/hantam/apps/api/internal/config"
 	"github.com/hafidzzakky/hantam/apps/api/internal/db"
-	"github.com/hafidzzakky/hantam/apps/api/internal/envlock"
 	"github.com/hafidzzakky/hantam/apps/api/internal/httpapi"
 	"github.com/hafidzzakky/hantam/apps/api/internal/notify"
+	"github.com/hafidzzakky/hantam/apps/api/internal/patok"
 )
 
 func main() {
@@ -42,7 +42,7 @@ func run() error {
 		return err
 	}
 
-	svc := envlock.NewService(pool, envlock.Policy{
+	svc := patok.NewService(pool, patok.Policy{
 		DefaultClaim:       cfg.DefaultClaim,
 		MaxClaim:           cfg.MaxClaim,
 		MaxClaimsPerGroup:  cfg.MaxClaimsPerGroup,
@@ -58,6 +58,6 @@ func run() error {
 		_ = app.ShutdownWithTimeout(10 * time.Second)
 	}()
 
-	slog.Info("envlock listening", "port", cfg.Port, "auth", cfg.AuthMode)
+	slog.Info("patok listening", "port", cfg.Port, "auth", cfg.AuthMode)
 	return app.Listen(":" + cfg.Port)
 }

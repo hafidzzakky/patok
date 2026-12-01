@@ -12,19 +12,20 @@ const DEFAULT_BRAND: BrandId = 'olive'
 const isBrand = (v: string | null): v is BrandId => BRANDS.some((b) => b.id === v)
 
 export type Mode = 'system' | 'light' | 'dark'
-const THEME_BY_MODE: Record<Mode, string | null> = { system: null, light: 'envlock', dark: 'envlock-dark' }
+const THEME_BY_MODE: Record<Mode, string | null> = { system: null, light: 'patok', dark: 'patok-dark' }
 const isMode = (v: string | null): v is Mode => v === 'system' || v === 'light' || v === 'dark'
 
 const read = (k: string) => {
   try {
-    return localStorage.getItem(k)
+    // Falls back to the key saved before the rename to Patok.
+    return localStorage.getItem(`patok.${k}`) ?? localStorage.getItem(`envlock.${k}`)
   } catch {
     return null
   }
 }
 const write = (k: string, v: string) => {
   try {
-    localStorage.setItem(k, v)
+    localStorage.setItem(`patok.${k}`, v)
   } catch {
     /* private mode etc. — preference just won't persist */
   }
@@ -42,23 +43,23 @@ function apply(mode: Mode, brand: BrandId) {
 /** Per-viewer theme preferences (light/dark/system and brand color), persisted locally. */
 export function useThemePrefs() {
   const [mode, setModeState] = useState<Mode>(() => {
-    const v = read('envlock.mode')
+    const v = read('mode')
     return isMode(v) ? v : 'system'
   })
   // A saved preset that no longer exists (e.g. an old "indigo") falls back to the default.
   const [brand, setBrandState] = useState<BrandId>(() => {
-    const v = read('envlock.brand')
+    const v = read('brand')
     return isBrand(v) ? v : DEFAULT_BRAND
   })
 
   useEffect(() => apply(mode, brand), [mode, brand])
 
   const setMode = useCallback((m: Mode) => {
-    write('envlock.mode', m)
+    write('mode', m)
     setModeState(m)
   }, [])
   const setBrand = useCallback((b: BrandId) => {
-    write('envlock.brand', b)
+    write('brand', b)
     setBrandState(b)
   }, [])
 

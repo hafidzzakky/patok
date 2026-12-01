@@ -1,0 +1,109 @@
+# Patok — GitLab CI template
+#
+# Include this from any app repo that deploys to the shared dev environments:
+#
+#   include:
+#     - project: 'platform/patok'        # path of this repo in your GitLab
+#       ref: main
+#       file: '/ci/patok.yml'
+#
+#   deploy:dev:
+#     extends: .patok-deploy
+#     stage: deploy
+#     variables:
+#       TARGET_ENV: dev-003              # or pick it at "Run pipeline" time
+#     script:
+#       - helm upgrade --install my-app ./chart -n "$TARGET_ENV" ...
+#
+# What it does:
+#   before_script  asks Patok whether $GITLAB_USER_LOGIN may deploy to $TARGET_ENV.
+#                  free env       → auto-claimed for you, deploy continues
+#                  yours          → deploy continues
+#                  someone else's → job FAILS with who holds it and until when
+#   after_script   records the deployment (success/failed) so the dashboard and Teams show it.
+#   resource_group stops two pipelines from deploying to the same env at the same moment.
+#
+# Required CI/CD variables (set once at the GitLab *group* level; the old ENVLOCK_* names still work):
+#   PATOK_URL     e.g. https://patok.dev.example.internal
+#   PATOK_TOKEN   the API's CI_TOKEN — mark it Masked (and Protected if you only deploy from protected refs)
+# Optional:
+#   PATOK_FORCE=true          admin override (user must be in the API's ADMIN_USERS); always announced in Teams
+#   PATOK_ANNOTATE_NS=true    also write owner/branch/sha annotations onto the Kubernetes namespace (needs kubectl)
+#   PATOK_NAMESPACE           namespace to annotate, defaults to $TARGET_ENV
+#
+# Already have your own before_script/after_script? Use the pieces directly:
+#   before_script:
+#     - !reference [.patok-scripts, check]
+#     - your own steps...
+#   after_script:
+#     - !reference [.patok-scripts, report]
+
+.patok-scripts:
+  # Note: before_script and script share one shell, so this must not change shell
+  # options (no `set -eu`) or leave anything behind that could affect your own steps.
+  # Accepts the pre-rename ENVLOCK_* variables too, so existing group variables keep working.
+  compat: &patok-compat |
+    : "${PATOK_URL:=${ENVLOCK_URL:-}}" "${PATOK_TOKEN:=${ENVLOCK_TOKEN:-}}" "${PATOK_FORCE:=${ENVLOCK_FORCE:-}}"
+    : "${PATOK_ANNOTATE_NS:=${ENVLOCK_ANNOTATE_NS:-}}" "${PATOK_NAMESPACE:=${ENVLOCK_NAMESPACE:-}}"
+  check:
+    - *patok-compat
+    - |
+      : "${TARGET_ENV:?set TARGET_ENV to the environment to deploy to, e.g. dev-003}"
+      : "${PATOK_URL:?set PATOK_URL as a group CI/CD variable}"
+      : "${PATOK_TOKEN:?set PATOK_TOKEN as a masked group CI/CD variable}"
+      command -v curl >/dev/null || { echo "patok: this job image needs curl"; exit 1; }
+      _patok_esc() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
+      _patok_force=false; [ "${PATOK_FORCE:-}" = "true" ] && _patok_force=true
+      _patok_status=$(curl -sS -o "$CI_PROJECT_DIR/.patok-check.json" -w '%{http_code}' --max-time 20 \
+        -H "Authorization: Bearer $PATOK_TOKEN" -H 'Content-Type: application/json' \
+        -X POST "$PATOK_URL/ci/check" \
+        -d "$(printf '{"env":"%s","user":"%s","ref":"%s","sha":"%s","project":"%s","pipelineUrl":"%s","force":%s}' \
+             "$(_patok_esc "$TARGET_ENV")" "$(_patok_esc "$GITLAB_USER_LOGIN")" \
+             "$(_patok_esc "$CI_COMMIT_REF_NAME")" "$CI_COMMIT_SHA" \
+             "$(_patok_esc "$CI_PROJECT_PATH")" "$CI_PIPELINE_URL" "$_patok_force")") || _patok_status=000
+      _patok_msg=$(sed -n 's/.*"message":"\([^"]*\)".*/\1/p' "$CI_PROJECT_DIR/.patok-check.json" 2>/dev/null)
+      if [ "$_patok_status" = "200" ]; then
+        echo "✅ patok: ${_patok_msg:-allowed}"
+        echo "   dashboard: $PATOK_URL/env/$TARGET_ENV"
+      else
+        echo "⛔ patok: deploy ke $TARGET_ENV DITOLAK (HTTP $_patok_status)"
+        echo "   ${_patok_msg:-Patok tidak bisa dihubungi atau membalas error}"
+        echo "   Lihat siapa yang memakai env dan pilih yang kosong: $PATOK_URL"
+        rm -f "$CI_PROJECT_DIR/.patok-check.json"
+        exit 1
+      fi
+  report:
+    - *patok-compat
+    - |
+      # Runs in after_script: never fails the job, never exits early (your own after_script steps still run).
+      if [ -n "${PATOK_URL:-}" ] && [ -n "${PATOK_TOKEN:-}" ] && [ -n "${TARGET_ENV:-}" ] \
+         && grep -q '"allowed":true' "$CI_PROJECT_DIR/.patok-check.json" 2>/dev/null; then
+        _patok_esc() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
+        _patok_st=success; [ "${CI_JOB_STATUS:-success}" = "success" ] || _patok_st=failed
+        _patok_forced=false; grep -q '"action":"forced"' "$CI_PROJECT_DIR/.patok-check.json" && _patok_forced=true
+        curl -sS -o /dev/null -f --max-time 20 \
+          -H "Authorization: Bearer $PATOK_TOKEN" -H 'Content-Type: application/json' \
+          -X POST "$PATOK_URL/ci/deployments" \
+          -d "$(printf '{"env":"%s","user":"%s","ref":"%s","sha":"%s","project":"%s","pipelineUrl":"%s","status":"%s","forced":%s}' \
+               "$(_patok_esc "$TARGET_ENV")" "$(_patok_esc "$GITLAB_USER_LOGIN")" "$(_patok_esc "$CI_COMMIT_REF_NAME")" \
+               "$CI_COMMIT_SHA" "$(_patok_esc "$CI_PROJECT_PATH")" "$CI_PIPELINE_URL" "$_patok_st" "$_patok_forced")" \
+          && echo "patok: deployment recorded ($_patok_st)" || echo "patok: could not record deployment (ignored)"
+        if [ "${PATOK_ANNOTATE_NS:-}" = "true" ] && [ "$_patok_st" = "success" ] && command -v kubectl >/dev/null; then
+          kubectl annotate namespace "${PATOK_NAMESPACE:-$TARGET_ENV}" --overwrite \
+            patok/deployed-by="$GITLAB_USER_LOGIN" patok/ref="$CI_COMMIT_REF_SLUG" \
+            patok/sha="$CI_COMMIT_SHORT_SHA" patok/project="$CI_PROJECT_PATH_SLUG" \
+            patok/pipeline="$CI_PIPELINE_ID" || echo "patok: namespace annotate failed (ignored)"
+        fi
+      else
+        echo "patok: deploy was not allowed or Patok not configured, nothing to report"
+      fi
+      rm -f "$CI_PROJECT_DIR/.patok-check.json"
+
+.patok-deploy:
+  resource_group: patok-$TARGET_ENV
+  environment:
+    name: $TARGET_ENV
+  before_script:
+    - !reference [.patok-scripts, check]
+  after_script:
+    - !reference [.patok-scripts, report]
