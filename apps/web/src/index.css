@@ -69,6 +69,13 @@
 }
 
 @layer utilities {
+  /* A horizontally scrolling row (e.g. many group tabs) without a visible scrollbar. */
+  .no-scrollbar {
+    scrollbar-width: none;
+  }
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
   /* Numbers that change in place (counts, countdowns) keep their width. */
   .tabular {
     font-variant-numeric: tabular-nums;

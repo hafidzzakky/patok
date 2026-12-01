@@ -113,6 +113,7 @@ export function Dashboard({ me }: { me: Me }) {
       <div className="enter flex flex-wrap items-center gap-3 border-b border-base-content/10 pb-4" style={{ '--i': 2 } as CSSProperties}>
         <Segmented
           label="Group"
+          className="no-scrollbar max-w-full overflow-x-auto"
           value={group}
           onChange={(v) => setParam('group', v)}
           options={[
