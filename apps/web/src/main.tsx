@@ -10,7 +10,7 @@ import { Admin } from './pages/Admin'
 import { Dashboard } from './pages/Dashboard'
 import { EnvDetail } from './pages/EnvDetail'
 import { Login } from './pages/Login'
-import './styles.css'
+import './index.css'
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -21,9 +21,21 @@ const queryClient = new QueryClient({
 function App() {
   const me = useMe()
 
-  if (me.isPending) return <p className="muted center">Memuat…</p>
+  if (me.isPending)
+    return (
+      <div className="grid min-h-screen place-items-center">
+        <span className="loading loading-ring loading-lg text-primary" />
+      </div>
+    )
   if (me.error instanceof ApiError && me.error.status === 401) return <Login />
-  if (me.error) return <p className="error center">Tidak bisa menghubungi server: {me.error.message}</p>
+  if (me.error)
+    return (
+      <div className="grid min-h-screen place-items-center p-4">
+        <div role="alert" className="alert alert-error max-w-md">
+          Tidak bisa menghubungi server: {me.error.message}
+        </div>
+      </div>
+    )
 
   return (
     <Routes>

@@ -20,6 +20,15 @@ export function formatDuration(minutes: number) {
   return m === 0 ? `${h} jam` : `${h} jam ${m} mnt`
 }
 
+/** Compact form for tight spots such as the radial progress: "3j 20m", "45m". */
+export function formatShort(minutes: number) {
+  const total = Math.max(0, Math.round(minutes))
+  const h = Math.floor(total / 60)
+  const m = total % 60
+  if (h === 0) return `${m}m`
+  return m === 0 ? `${h}j` : `${h}j ${m}m`
+}
+
 export function remaining(expiresAt: string, now: number) {
   return Math.max(0, (new Date(expiresAt).getTime() - now) / 60_000)
 }

@@ -5,6 +5,15 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🔒</text></svg>" />
     <title>Env Lock</title>
+    <script>
+      // Apply saved theme before first paint to avoid a flash (see src/theme/brands.ts).
+      try {
+        var m = localStorage.getItem('envlock.mode'), b = localStorage.getItem('envlock.brand')
+        if (m === 'light') document.documentElement.setAttribute('data-theme', 'envlock')
+        if (m === 'dark') document.documentElement.setAttribute('data-theme', 'envlock-dark')
+        if (b && b !== 'indigo') document.documentElement.setAttribute('data-brand', b)
+      } catch (e) {}
+    </script>
   </head>
   <body>
     <div id="root"></div>

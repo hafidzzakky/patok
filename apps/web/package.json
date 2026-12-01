@@ -16,10 +16,13 @@
     "react-router-dom": "^7.18.7"
   },
   "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
     "@tanstack/react-query-devtools": "^5.108.4",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^5.2.0",
+    "daisyui": "^5.8.3",
+    "tailwindcss": "^4.3.5",
     "typescript": "~5.9.3",
     "vite": "^7.3.8"
   }

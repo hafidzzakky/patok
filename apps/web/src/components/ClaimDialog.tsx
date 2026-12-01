@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useClaim } from '../api/queries'
 import type { Policy } from '../api/types'
 import { formatDuration } from '../lib/time'
+import { BranchIcon, ClockIcon, LockIcon } from './icons'
 
 const PRESETS = [60, 120, 240, 480]
 
@@ -37,6 +38,8 @@ export function ClaimDialog({ envName, policy, onClose }: Props) {
     .filter((m) => m <= policy.maxClaimMinutes)
     .sort((a, b) => a - b)
 
+  const until = new Date(Date.now() + minutes * 60_000).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
+
   function submit(e: FormEvent) {
     e.preventDefault()
     if (!envName) return
@@ -44,46 +47,81 @@ export function ClaimDialog({ envName, policy, onClose }: Props) {
   }
 
   return (
-    <dialog ref={ref} className="dialog" onClose={onClose}>
-      <form onSubmit={submit} className="stack">
-        <h2>Claim {envName}</h2>
+    <dialog ref={ref} className="modal modal-bottom sm:modal-middle" onClose={onClose}>
+      <form onSubmit={submit} className="modal-box space-y-5">
+        <div className="flex items-center gap-3">
+          <div className="grid size-11 place-items-center rounded-xl bg-primary/15 text-primary">
+            <LockIcon />
+          </div>
+          <div>
+            <h3 className="text-lg font-semibold">Claim {envName}</h3>
+            <p className="text-sm text-base-content/60">Orang lain tidak bisa deploy ke env ini selama kamu pegang.</p>
+          </div>
+        </div>
 
-        <fieldset className="stack-sm">
-          <legend>Durasi</legend>
-          <div className="chips">
+        <fieldset className="fieldset">
+          <legend className="fieldset-legend">
+            <ClockIcon width={14} height={14} /> Durasi
+          </legend>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
             {presets.map((m) => (
               <button
                 type="button"
                 key={m}
-                className={`chip ${m === minutes ? 'chip-on' : ''}`}
+                className={`btn ${m === minutes ? 'btn-primary' : 'btn-soft'}`}
                 onClick={() => setMinutes(m)}
               >
                 {formatDuration(m)}
               </button>
             ))}
           </div>
-          <p className="muted small">Otomatis dilepas setelah waktu habis. Pengingat dikirim ke Teams 30 menit sebelumnya.</p>
+          <p className="text-xs text-base-content/60">
+            Sampai pukul <span className="font-semibold text-base-content">{until}</span>, lalu dilepas otomatis. Pengingat
+            dikirim ke Teams 30 menit sebelumnya.
+          </p>
         </fieldset>
 
-        <label className="stack-sm">
-          <span>Branch</span>
-          <input value={branch} onChange={(e) => setBranch(e.target.value)} placeholder="feat/payment-retry" />
-        </label>
-        <label className="stack-sm">
-          <span>Keperluan (opsional)</span>
-          <input value={purpose} onChange={(e) => setPurpose(e.target.value)} placeholder="QA bareng tim payment" />
-        </label>
+        <fieldset className="fieldset">
+          <legend className="fieldset-legend">
+            <BranchIcon width={14} height={14} /> Branch
+          </legend>
+          <input
+            className="input w-full font-mono"
+            value={branch}
+            onChange={(e) => setBranch(e.target.value)}
+            placeholder="feat/payment-retry"
+          />
+        </fieldset>
 
-        {claim.error && <p className="error">{claim.error.message}</p>}
+        <fieldset className="fieldset">
+          <legend className="fieldset-legend">Keperluan</legend>
+          <input
+            className="input w-full"
+            value={purpose}
+            onChange={(e) => setPurpose(e.target.value)}
+            placeholder="QA bareng tim payment"
+          />
+          <p className="text-xs text-base-content/60">Opsional, tapi membantu tim tahu kapan env akan kosong.</p>
+        </fieldset>
 
-        <div className="row end">
-          <button type="button" className="btn ghost" onClick={onClose}>
+        {claim.error && (
+          <div role="alert" className="alert alert-error alert-soft text-sm">
+            {claim.error.message}
+          </div>
+        )}
+
+        <div className="modal-action">
+          <button type="button" className="btn btn-ghost" onClick={onClose}>
             Batal
           </button>
-          <button type="submit" className="btn primary" disabled={claim.isPending}>
-            {claim.isPending ? 'Menyimpan…' : 'Claim'}
+          <button type="submit" className="btn btn-primary" disabled={claim.isPending}>
+            {claim.isPending && <span className="loading loading-spinner loading-sm" />}
+            Claim sekarang
           </button>
         </div>
+      </form>
+      <form method="dialog" className="modal-backdrop">
+        <button aria-label="Tutup">tutup</button>
       </form>
     </dialog>
   )

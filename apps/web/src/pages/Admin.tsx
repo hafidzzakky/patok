@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { useCreateEnvironment, useEnvironments, useGroups, useUpdateEnvironment, useUpsertGroup } from '../api/queries'
+import { PlusIcon, ServerIcon } from '../components/icons'
 
 export function Admin() {
   const groups = useGroups()
@@ -7,48 +8,61 @@ export function Admin() {
   const update = useUpdateEnvironment()
 
   return (
-    <div className="stack">
-      <h1>Admin</h1>
-      <div className="admin-forms">
+    <div className="space-y-8">
+      <div>
+        <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">Admin</h1>
+        <p className="mt-1 text-base-content/60">Kelola environment, group, dan notifikasi Teams. Tidak perlu deploy ulang.</p>
+      </div>
+
+      <div className="grid gap-4 lg:grid-cols-2">
         <NewEnvironmentForm groups={groups.data?.map((g) => ({ slug: g.slug, name: g.name })) ?? []} />
         <GroupForm />
       </div>
 
-      <section className="section">
-        <h2>Semua environment</h2>
-        {update.error && <p className="error">{update.error.message}</p>}
-        <div className="table-wrap">
-          <table>
+      <section className="space-y-3">
+        <h2 className="flex items-center gap-2 text-lg font-semibold">
+          <ServerIcon /> Semua environment
+        </h2>
+        {update.error && (
+          <div role="alert" className="alert alert-error alert-soft">
+            {update.error.message}
+          </div>
+        )}
+        <div className="overflow-x-auto rounded-box border border-base-300 bg-base-100 shadow-sm">
+          <table className="table">
             <thead>
               <tr>
                 <th>Nama</th>
                 <th>Group</th>
                 <th>Namespace</th>
-                <th>URL</th>
-                <th>Status</th>
+                <th className="min-w-64">URL</th>
+                <th>Aktif</th>
               </tr>
             </thead>
             <tbody>
               {envs.data?.map((e) => (
-                <tr key={e.name} className={e.active ? '' : 'dim'}>
-                  <td className="mono">{e.name}</td>
-                  <td>{e.groupName}</td>
-                  <td className="mono">{e.namespace}</td>
+                <tr key={e.name} className={e.active ? '' : 'opacity-50'}>
+                  <td className="font-mono text-sm font-medium">{e.name}</td>
+                  <td>
+                    <span className="badge badge-ghost">{e.groupName}</span>
+                  </td>
+                  <td className="font-mono text-xs">{e.namespace}</td>
                   <td>
                     <InlineEdit
                       value={e.url}
-                      placeholder="https://dev-001.example.internal"
+                      placeholder="belum diisi — klik untuk menambah URL"
                       onSave={(url) => update.mutate({ name: e.name, url })}
                     />
                   </td>
                   <td>
-                    <button
-                      className="btn small"
+                    <input
+                      type="checkbox"
+                      className="toggle toggle-success toggle-sm"
+                      checked={e.active}
                       disabled={update.isPending}
-                      onClick={() => update.mutate({ name: e.name, active: !e.active })}
-                    >
-                      {e.active ? 'Nonaktifkan' : 'Aktifkan'}
-                    </button>
+                      onChange={() => update.mutate({ name: e.name, active: !e.active })}
+                      aria-label={`${e.active ? 'Nonaktifkan' : 'Aktifkan'} ${e.name}`}
+                    />
                   </td>
                 </tr>
               ))}
@@ -57,16 +71,23 @@ export function Admin() {
         </div>
       </section>
 
-      <section className="section">
-        <h2>Group & notifikasi Teams</h2>
-        <ul className="plain">
+      <section className="space-y-3">
+        <h2 className="text-lg font-semibold">Group & notifikasi Teams</h2>
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {groups.data?.map((g) => (
-            <li key={g.slug}>
-              <strong>{g.name}</strong> <span className="mono muted">({g.slug})</span> —{' '}
-              {g.hasWebhook ? 'webhook Teams terpasang' : <span className="muted">pakai webhook default</span>}
-            </li>
+            <div key={g.slug} className="flex items-center justify-between rounded-box border border-base-300 bg-base-100 p-4 shadow-sm">
+              <div>
+                <p className="font-semibold">{g.name}</p>
+                <p className="font-mono text-xs text-base-content/50">{g.slug}</p>
+              </div>
+              {g.hasWebhook ? (
+                <span className="badge badge-success badge-soft">webhook terpasang</span>
+              ) : (
+                <span className="badge badge-ghost">webhook default</span>
+              )}
+            </div>
           ))}
-        </ul>
+        </div>
       </section>
     </div>
   )
@@ -94,35 +115,42 @@ function NewEnvironmentForm({ groups }: { groups: { slug: string; name: string }
   }
 
   return (
-    <form className="panel stack-sm" onSubmit={submit}>
-      <h2>Tambah environment</h2>
-      <label className="stack-sm">
-        <span>Nama</span>
-        <input required value={name} onChange={(e) => setName(e.target.value)} placeholder="dev-006" pattern="[a-z0-9][a-z0-9-]*" />
-      </label>
-      <label className="stack-sm">
-        <span>Group</span>
-        <select value={group} onChange={(e) => setGroup(e.target.value)}>
-          {groups.map((g) => (
-            <option key={g.slug} value={g.slug}>
-              {g.name}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label className="stack-sm">
-        <span>Namespace Kubernetes</span>
-        <input value={namespace} onChange={(e) => setNamespace(e.target.value)} placeholder="sama dengan nama" />
-      </label>
-      <label className="stack-sm">
-        <span>URL app</span>
-        <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://…" />
-      </label>
-      {create.error && <p className="error small">{create.error.message}</p>}
-      {create.isSuccess && <p className="ok small">Tersimpan.</p>}
-      <button className="btn primary" disabled={create.isPending}>
-        Tambah
-      </button>
+    <form className="card border border-base-300 bg-base-100 shadow-sm" onSubmit={submit}>
+      <div className="card-body">
+        <h2 className="card-title text-base">Tambah environment</h2>
+        <div className="grid gap-x-4 sm:grid-cols-2">
+          <fieldset className="fieldset">
+            <legend className="fieldset-legend">Nama</legend>
+            <input className="input w-full font-mono" required value={name} onChange={(e) => setName(e.target.value)} placeholder="dev-006" pattern="[a-z0-9][a-z0-9-]*" />
+          </fieldset>
+          <fieldset className="fieldset">
+            <legend className="fieldset-legend">Group</legend>
+            <select className="select w-full" value={group} onChange={(e) => setGroup(e.target.value)}>
+              {groups.map((g) => (
+                <option key={g.slug} value={g.slug}>
+                  {g.name}
+                </option>
+              ))}
+            </select>
+          </fieldset>
+          <fieldset className="fieldset">
+            <legend className="fieldset-legend">Namespace Kubernetes</legend>
+            <input className="input w-full font-mono" value={namespace} onChange={(e) => setNamespace(e.target.value)} placeholder="sama dengan nama" />
+          </fieldset>
+          <fieldset className="fieldset">
+            <legend className="fieldset-legend">URL app</legend>
+            <input className="input w-full" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://…" />
+          </fieldset>
+        </div>
+        {create.error && <div role="alert" className="alert alert-error alert-soft text-sm">{create.error.message}</div>}
+        {create.isSuccess && <div role="status" className="alert alert-success alert-soft text-sm">Environment ditambahkan.</div>}
+        <div className="card-actions justify-end">
+          <button className="btn btn-primary" disabled={create.isPending}>
+            {create.isPending ? <span className="loading loading-spinner loading-sm" /> : <PlusIcon width={16} height={16} />}
+            Tambah
+          </button>
+        </div>
+      </div>
     </form>
   )
 }
@@ -148,26 +176,33 @@ function GroupForm() {
   }
 
   return (
-    <form className="panel stack-sm" onSubmit={submit}>
-      <h2>Tambah / ubah group</h2>
-      <p className="muted small">Isi slug yang sudah ada untuk mengganti nama atau webhook Teams-nya.</p>
-      <label className="stack-sm">
-        <span>Slug</span>
-        <input required value={slug} onChange={(e) => setSlug(e.target.value)} placeholder="athena" pattern="[a-z0-9][a-z0-9-]*" />
-      </label>
-      <label className="stack-sm">
-        <span>Nama</span>
-        <input required value={name} onChange={(e) => setName(e.target.value)} placeholder="Athena" />
-      </label>
-      <label className="stack-sm">
-        <span>Webhook Teams (Workflows)</span>
-        <input value={webhook} onChange={(e) => setWebhook(e.target.value)} placeholder="https://…" type="url" />
-      </label>
-      {upsert.error && <p className="error small">{upsert.error.message}</p>}
-      {upsert.isSuccess && <p className="ok small">Tersimpan.</p>}
-      <button className="btn primary" disabled={upsert.isPending}>
-        Simpan
-      </button>
+    <form className="card border border-base-300 bg-base-100 shadow-sm" onSubmit={submit}>
+      <div className="card-body">
+        <h2 className="card-title text-base">Tambah / ubah group</h2>
+        <p className="text-sm text-base-content/60">Isi slug yang sudah ada untuk mengganti nama atau webhook Teams-nya.</p>
+        <div className="grid gap-x-4 sm:grid-cols-2">
+          <fieldset className="fieldset">
+            <legend className="fieldset-legend">Slug</legend>
+            <input className="input w-full font-mono" required value={slug} onChange={(e) => setSlug(e.target.value)} placeholder="athena" pattern="[a-z0-9][a-z0-9-]*" />
+          </fieldset>
+          <fieldset className="fieldset">
+            <legend className="fieldset-legend">Nama</legend>
+            <input className="input w-full" required value={name} onChange={(e) => setName(e.target.value)} placeholder="Athena" />
+          </fieldset>
+        </div>
+        <fieldset className="fieldset">
+          <legend className="fieldset-legend">Webhook Teams (Workflows)</legend>
+          <input className="input w-full" value={webhook} onChange={(e) => setWebhook(e.target.value)} placeholder="https://…" type="url" />
+        </fieldset>
+        {upsert.error && <div role="alert" className="alert alert-error alert-soft text-sm">{upsert.error.message}</div>}
+        {upsert.isSuccess && <div role="status" className="alert alert-success alert-soft text-sm">Group disimpan.</div>}
+        <div className="card-actions justify-end">
+          <button className="btn btn-primary" disabled={upsert.isPending}>
+            {upsert.isPending && <span className="loading loading-spinner loading-sm" />}
+            Simpan
+          </button>
+        </div>
+      </div>
     </form>
   )
 }
@@ -176,7 +211,7 @@ function InlineEdit({ value, placeholder, onSave }: { value: string; placeholder
   const [draft, setDraft] = useState(value)
   return (
     <input
-      className="inline"
+      className="input input-sm input-ghost w-full"
       value={draft}
       placeholder={placeholder}
       onChange={(e) => setDraft(e.target.value)}

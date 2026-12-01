@@ -28,6 +28,28 @@ Aturan claim:
 
 Identitas yang dipakai adalah **username GitLab**: login dashboard memakai GitLab OAuth, dan pipeline mengirim `GITLAB_USER_LOGIN`. Karena sama, tidak perlu mapping user.
 
+<details><summary>Screenshot lain</summary>
+
+| Dark mode | Detail env |
+|---|---|
+| ![](docs/screenshots/dashboard-dark.png) | ![](docs/screenshots/detail.png) |
+| **Claim** | **Admin** |
+| ![](docs/screenshots/claim-dialog.png) | ![](docs/screenshots/admin-dark.png) |
+
+</details>
+
+## Tema & warna
+
+UI memakai **daisyUI v5**. Semua warna diatur di satu file: [`apps/web/src/theme/theme.css`](apps/web/src/theme/theme.css).
+
+- **Ganti warna primary untuk semua orang:** ubah `--brand-primary` (dan `--brand-primary-content` untuk teks di atasnya) di blok `:root`. Tema light dan dark sama-sama mengambil warna dari sini; versi dark otomatis dibuat sedikit lebih terang.
+- **Tambah preset:** tambah blok `[data-brand="nama"]` di `theme.css`, lalu daftarkan di `apps/web/src/theme/brands.ts`. Preset langsung muncul di menu 🎨.
+- **Per pengguna:** setiap orang bisa memilih mode Terang/Gelap/Sistem dan warna utama dari menu 🎨 di navbar (disimpan di browser masing-masing).
+- Komponen hanya memakai warna semantik daisyUI (`primary`, `success`, `error`, `warning`, `base-*`); tidak ada warna yang di-hardcode. Pemetaan status env ada di `apps/web/src/components/status.ts`: hijau = kosong, primary = punyamu, merah = dipakai, kuning = hampir habis.
+- Hindari primary yang mirip warna status (misalnya hijau), karena status "punyamu" jadi sulit dibedakan dari "kosong".
+
+![Menu tema](docs/screenshots/theme-menu.png)
+
 ## Struktur repo
 
 ```
@@ -38,7 +60,8 @@ apps/api/            Go 1.24 + Fiber v2 + pgx (Postgres)
   internal/httpapi/  route HTTP
   internal/notify/   kartu Adaptive Card ke MS Teams
   internal/db/       migrasi SQL (embedded, dijalankan otomatis saat start)
-apps/web/            Vite + React 19 + TanStack Query v5 + React Router
+apps/web/            Vite + React 19 + TanStack Query v5 + React Router + Tailwind v4 + daisyUI v5
+  src/theme/         tema terpusat (warna brand, light/dark, preset)
 ci/envlock.yml       template GitLab CI untuk di-include repo aplikasi
 deploy/k8s/          contoh manifest Kubernetes
 Dockerfile           satu image: API sekaligus menyajikan web
