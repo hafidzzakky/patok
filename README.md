@@ -107,35 +107,45 @@ Template `ci/patok.yml` menambahkan dua langkah ke job deploy: pengecekan **sebe
 
 ```mermaid
 sequenceDiagram
-    autonumber
     actor Dev as Developer
     participant GL as GitLab CI (job deploy)
     participant P as Patok API
     participant T as MS Teams
-    Dev->>GL: Jalankan pipeline (TARGET_ENV=dev-003)
+    Dev->>GL: 1. Jalankan pipeline (TARGET_ENV=dev-003)
     Note over GL: resource_group patok-dev-003:<br/>satu deploy per env pada satu waktu
-    GL->>P: before_script: POST /ci/check<br/>(env, GITLAB_USER_LOGIN, ref, sha, project)
-    alt Env kosong
-        P->>P: Auto-claim untuk developer (durasi default)
-        P->>T: "dev-003 di-claim oleh @dev"
-        P-->>GL: 200 allowed (auto_claimed)
-    else Env milik developer atau timnya
-        P-->>GL: 200 allowed (owned)
-    else Env milik orang lain
-        P-->>GL: 409 "dev-003 sedang dipakai @citra (...) sampai 18:45"
-        GL-->>Dev: Job gagal, tidak ada yang di-deploy
-    else PATOK_FORCE=true dan developer adalah admin
-        P->>P: Catat force_deploy di audit_log (claim tetap milik pemegang)
-        P->>T: "FORCE deploy ke dev-003 oleh @lead"
-        P-->>GL: 200 allowed (forced)
+    GL->>P: 2. before_script: POST /ci/check<br/>(env, GITLAB_USER_LOGIN, ref, sha, project)
+    Note over GL,T: Hanya SATU cabang (A, B, C, atau D) yang terjadi, tergantung kondisi env
+    alt A · Env kosong
+        P->>P: A1. Auto-claim untuk developer (durasi default)
+        P->>T: A2. "dev-003 di-claim oleh @dev"
+        P-->>GL: A3. 200 allowed (auto_claimed)
+    else B · Env milik developer atau timnya
+        P-->>GL: B1. 200 allowed (owned)
+    else C · Env milik orang lain
+        P-->>GL: C1. 409 "dev-003 sedang dipakai @citra (...) sampai 18:45"
+        GL-->>Dev: C2. Job gagal, tidak ada yang di-deploy (selesai di sini)
+    else D · PATOK_FORCE=true dan developer adalah admin
+        P->>P: D1. Catat force_deploy di audit_log (claim tetap milik pemegang)
+        P->>T: D2. "FORCE deploy ke dev-003 oleh @lead"
+        P-->>GL: D3. 200 allowed (forced)
     end
-    GL->>GL: script: deploy (helm, kubectl, ...)
-    GL->>P: after_script: POST /ci/deployments (status success/failed)
-    P->>T: "@dev deploy ke dev-003 (success)"
+    Note over GL,T: Langkah 3 dan seterusnya hanya untuk cabang A, B, dan D
+    GL->>GL: 3. script: deploy (helm, kubectl, ...)
+    GL->>P: 4. after_script: POST /ci/deployments (status success/failed)
+    P->>T: 5. "@dev deploy ke dev-003 (success)"
     opt PATOK_ANNOTATE_NS=true
-        GL->>GL: kubectl annotate namespace dev-003 patok/deployed-by=...
+        GL->>GL: 6. kubectl annotate namespace dev-003 patok/deployed-by=...
     end
 ```
+
+Cabang di langkah 2:
+
+| Cabang | Kondisi env saat dicek | Hasil |
+|---|---|---|
+| **A** | Kosong | Patok membuat claim baru atas nama developer (durasi default) dan mengabari Teams. Deploy lanjut. |
+| **B** | Sudah dipatok developer itu sendiri, atau dia anggota tim di claim tersebut | Tidak ada perubahan; Patok hanya mengizinkan. Deploy lanjut. |
+| **C** | Dipatok orang lain | Job gagal dengan pesan siapa pemegangnya dan sampai kapan. Tidak ada yang di-deploy. |
+| **D** | Dipatok orang lain, tapi admin memakai `PATOK_FORCE=true` | Dicatat di audit log dan diumumkan di Teams; claim tetap milik pemegangnya. Deploy lanjut. |
 
 - Identitas developer diambil dari `GITLAB_USER_LOGIN`, yaitu username GitLab yang sama dengan yang dipakai untuk login dashboard.
 - Pipeline mengautentikasi diri ke Patok dengan `PATOK_TOKEN` (sama dengan `CI_TOKEN` di server).
