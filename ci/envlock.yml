@@ -1,0 +1,103 @@
+# Env Lock — GitLab CI template
+#
+# Include this from any app repo that deploys to the shared dev environments:
+#
+#   include:
+#     - project: 'platform/envlock'      # path of this repo in your GitLab
+#       ref: main
+#       file: '/ci/envlock.yml'
+#
+#   deploy:dev:
+#     extends: .envlock-deploy
+#     stage: deploy
+#     variables:
+#       TARGET_ENV: dev-003              # or pick it at "Run pipeline" time
+#     script:
+#       - helm upgrade --install my-app ./chart -n "$TARGET_ENV" ...
+#
+# What it does:
+#   before_script  asks Env Lock whether $GITLAB_USER_LOGIN may deploy to $TARGET_ENV.
+#                  free env       → auto-claimed for you, deploy continues
+#                  yours          → deploy continues
+#                  someone else's → job FAILS with who holds it and until when
+#   after_script   records the deployment (success/failed) so the dashboard and Teams show it.
+#   resource_group stops two pipelines from deploying to the same env at the same moment.
+#
+# Required CI/CD variables (set once at the GitLab *group* level):
+#   ENVLOCK_URL     e.g. https://envlock.dev.example.internal
+#   ENVLOCK_TOKEN   the API's CI_TOKEN — mark it Masked (and Protected if you only deploy from protected refs)
+# Optional:
+#   ENVLOCK_FORCE=true          admin override (user must be in the API's ADMIN_USERS); always announced in Teams
+#   ENVLOCK_ANNOTATE_NS=true    also write owner/branch/sha annotations onto the Kubernetes namespace (needs kubectl)
+#   ENVLOCK_NAMESPACE           namespace to annotate, defaults to $TARGET_ENV
+#
+# Already have your own before_script/after_script? Use the pieces directly:
+#   before_script:
+#     - !reference [.envlock-scripts, check]
+#     - your own steps...
+#   after_script:
+#     - !reference [.envlock-scripts, report]
+
+.envlock-scripts:
+  # Note: before_script and script share one shell, so this must not change shell
+  # options (no `set -eu`) or leave anything behind that could affect your own steps.
+  check:
+    - |
+      : "${TARGET_ENV:?set TARGET_ENV to the environment to deploy to, e.g. dev-003}"
+      : "${ENVLOCK_URL:?set ENVLOCK_URL as a group CI/CD variable}"
+      : "${ENVLOCK_TOKEN:?set ENVLOCK_TOKEN as a masked group CI/CD variable}"
+      command -v curl >/dev/null || { echo "envlock: this job image needs curl"; exit 1; }
+      _envlock_esc() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
+      _envlock_force=false; [ "${ENVLOCK_FORCE:-}" = "true" ] && _envlock_force=true
+      _envlock_status=$(curl -sS -o "$CI_PROJECT_DIR/.envlock-check.json" -w '%{http_code}' --max-time 20 \
+        -H "Authorization: Bearer $ENVLOCK_TOKEN" -H 'Content-Type: application/json' \
+        -X POST "$ENVLOCK_URL/ci/check" \
+        -d "$(printf '{"env":"%s","user":"%s","ref":"%s","sha":"%s","project":"%s","pipelineUrl":"%s","force":%s}' \
+             "$(_envlock_esc "$TARGET_ENV")" "$(_envlock_esc "$GITLAB_USER_LOGIN")" \
+             "$(_envlock_esc "$CI_COMMIT_REF_NAME")" "$CI_COMMIT_SHA" \
+             "$(_envlock_esc "$CI_PROJECT_PATH")" "$CI_PIPELINE_URL" "$_envlock_force")") || _envlock_status=000
+      _envlock_msg=$(sed -n 's/.*"message":"\([^"]*\)".*/\1/p' "$CI_PROJECT_DIR/.envlock-check.json" 2>/dev/null)
+      if [ "$_envlock_status" = "200" ]; then
+        echo "✅ envlock: ${_envlock_msg:-allowed}"
+        echo "   dashboard: $ENVLOCK_URL/env/$TARGET_ENV"
+      else
+        echo "⛔ envlock: deploy ke $TARGET_ENV DITOLAK (HTTP $_envlock_status)"
+        echo "   ${_envlock_msg:-Env Lock tidak bisa dihubungi atau membalas error}"
+        echo "   Lihat siapa yang memakai env dan pilih yang kosong: $ENVLOCK_URL"
+        rm -f "$CI_PROJECT_DIR/.envlock-check.json"
+        exit 1
+      fi
+  report:
+    - |
+      # Runs in after_script: never fails the job, never exits early (your own after_script steps still run).
+      if [ -n "${ENVLOCK_URL:-}" ] && [ -n "${ENVLOCK_TOKEN:-}" ] && [ -n "${TARGET_ENV:-}" ] \
+         && grep -q '"allowed":true' "$CI_PROJECT_DIR/.envlock-check.json" 2>/dev/null; then
+        _envlock_esc() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
+        _envlock_st=success; [ "${CI_JOB_STATUS:-success}" = "success" ] || _envlock_st=failed
+        _envlock_forced=false; grep -q '"action":"forced"' "$CI_PROJECT_DIR/.envlock-check.json" && _envlock_forced=true
+        curl -sS -o /dev/null -f --max-time 20 \
+          -H "Authorization: Bearer $ENVLOCK_TOKEN" -H 'Content-Type: application/json' \
+          -X POST "$ENVLOCK_URL/ci/deployments" \
+          -d "$(printf '{"env":"%s","user":"%s","ref":"%s","sha":"%s","project":"%s","pipelineUrl":"%s","status":"%s","forced":%s}' \
+               "$(_envlock_esc "$TARGET_ENV")" "$(_envlock_esc "$GITLAB_USER_LOGIN")" "$(_envlock_esc "$CI_COMMIT_REF_NAME")" \
+               "$CI_COMMIT_SHA" "$(_envlock_esc "$CI_PROJECT_PATH")" "$CI_PIPELINE_URL" "$_envlock_st" "$_envlock_forced")" \
+          && echo "envlock: deployment recorded ($_envlock_st)" || echo "envlock: could not record deployment (ignored)"
+        if [ "${ENVLOCK_ANNOTATE_NS:-}" = "true" ] && [ "$_envlock_st" = "success" ] && command -v kubectl >/dev/null; then
+          kubectl annotate namespace "${ENVLOCK_NAMESPACE:-$TARGET_ENV}" --overwrite \
+            envlock/deployed-by="$GITLAB_USER_LOGIN" envlock/ref="$CI_COMMIT_REF_SLUG" \
+            envlock/sha="$CI_COMMIT_SHORT_SHA" envlock/project="$CI_PROJECT_PATH_SLUG" \
+            envlock/pipeline="$CI_PIPELINE_ID" || echo "envlock: namespace annotate failed (ignored)"
+        fi
+      else
+        echo "envlock: deploy was not allowed or Env Lock not configured, nothing to report"
+      fi
+      rm -f "$CI_PROJECT_DIR/.envlock-check.json"
+
+.envlock-deploy:
+  resource_group: envlock-$TARGET_ENV
+  environment:
+    name: $TARGET_ENV
+  before_script:
+    - !reference [.envlock-scripts, check]
+  after_script:
+    - !reference [.envlock-scripts, report]

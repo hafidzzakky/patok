@@ -1,0 +1,81 @@
+# Example manifests. Adjust namespace, image, host and the Postgres connection to your cluster.
+# Create the secret first (do NOT commit real values):
+#
+#   kubectl -n platform create secret generic envlock \
+#     --from-literal=DATABASE_URL='postgres://envlock:...@postgres.platform:5432/envlock?sslmode=disable' \
+#     --from-literal=GITLAB_CLIENT_ID='...' \
+#     --from-literal=GITLAB_CLIENT_SECRET='...' \
+#     --from-literal=SESSION_SECRET="$(openssl rand -hex 32)" \
+#     --from-literal=CI_TOKEN="$(openssl rand -hex 32)" \
+#     --from-literal=TEAMS_WEBHOOK_URL='https://...'
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: envlock
+  namespace: platform
+  labels: { app: envlock }
+spec:
+  replicas: 2 # safe: claims are serialized in Postgres, migrations take an advisory lock
+  selector:
+    matchLabels: { app: envlock }
+  template:
+    metadata:
+      labels: { app: envlock }
+    spec:
+      containers:
+        - name: envlock
+          image: registry.example.internal/platform/envlock:latest
+          ports:
+            - containerPort: 8080
+          env:
+            - { name: AUTH_MODE, value: gitlab }
+            - { name: GITLAB_URL, value: https://gitlab.example.internal }
+            - { name: PUBLIC_URL, value: https://envlock.dev.example.internal }
+            - { name: ADMIN_USERS, value: "lead1,lead2" }
+            - { name: TZ, value: Asia/Jakarta }
+            - { name: DEFAULT_CLAIM_MINUTES, value: "240" }
+            - { name: MAX_CLAIM_MINUTES, value: "720" }
+            - { name: MAX_CLAIMS_PER_USER_PER_GROUP, value: "2" }
+            - { name: ALLOW_INDEFINITE_CLAIMS, value: "true" }
+            - { name: INDEFINITE_REMINDER_HOURS, value: "24" }
+          envFrom:
+            - secretRef: { name: envlock }
+          readinessProbe:
+            httpGet: { path: /healthz, port: 8080 }
+          livenessProbe:
+            httpGet: { path: /healthz, port: 8080 }
+            initialDelaySeconds: 10
+          resources:
+            requests: { cpu: 20m, memory: 32Mi }
+            limits: { memory: 128Mi }
+          securityContext:
+            runAsNonRoot: true
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: envlock
+  namespace: platform
+spec:
+  selector: { app: envlock }
+  ports:
+    - port: 80
+      targetPort: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: envlock
+  namespace: platform
+spec:
+  rules:
+    - host: envlock.dev.example.internal
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service: { name: envlock, port: { number: 80 } }

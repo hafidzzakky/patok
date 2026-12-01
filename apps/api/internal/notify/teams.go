@@ -1,0 +1,153 @@
+// Package notify posts envlock events to Microsoft Teams through a Workflows
+// ("Post to a channel when a webhook request is received") webhook.
+package notify
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/hafidzzakky/hantam/apps/api/internal/envlock"
+)
+
+type Teams struct {
+	DashboardURL string
+	Client       *http.Client
+}
+
+func NewTeams(dashboardURL string) *Teams {
+	return &Teams{DashboardURL: dashboardURL, Client: &http.Client{Timeout: 10 * time.Second}}
+}
+
+func (t *Teams) Notify(ctx context.Context, webhookURL string, ev envlock.Event) {
+	body, err := json.Marshal(t.message(ev))
+	if err != nil {
+		slog.Error("teams: marshal", "err", err)
+		return
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, webhookURL, bytes.NewReader(body))
+	if err != nil {
+		slog.Error("teams: request", "err", err)
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := t.Client.Do(req)
+	if err != nil {
+		slog.Warn("teams: post failed", "err", err, "event", ev.Kind, "env", ev.Env)
+		return
+	}
+	resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		slog.Warn("teams: non-2xx", "status", resp.StatusCode, "event", ev.Kind, "env", ev.Env)
+	}
+}
+
+func (t *Teams) message(ev envlock.Event) map[string]any {
+	title, color, facts := describe(ev)
+
+	body := []any{
+		map[string]any{"type": "TextBlock", "text": title, "weight": "Bolder", "size": "Medium", "wrap": true, "color": color},
+	}
+	if len(facts) > 0 {
+		body = append(body, map[string]any{"type": "FactSet", "facts": facts})
+	}
+	actions := []any{
+		map[string]any{"type": "Action.OpenUrl", "title": "Buka dashboard", "url": t.DashboardURL + "/env/" + ev.Env},
+	}
+	if ev.PipelineURL != "" {
+		actions = append(actions, map[string]any{"type": "Action.OpenUrl", "title": "Lihat pipeline", "url": ev.PipelineURL})
+	}
+	return map[string]any{
+		"type": "message",
+		"attachments": []any{map[string]any{
+			"contentType": "application/vnd.microsoft.card.adaptive",
+			"contentUrl":  nil,
+			"content": map[string]any{
+				"$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+				"type":    "AdaptiveCard",
+				"version": "1.4",
+				"body":    body,
+				"actions": actions,
+			},
+		}},
+	}
+}
+
+func fact(title, value string) map[string]string {
+	return map[string]string{"title": title, "value": value}
+}
+
+func describe(ev envlock.Event) (title, color string, facts []map[string]string) {
+	until := func() string {
+		if ev.Claim == nil {
+			return "-"
+		}
+		if ev.Claim.ExpiresAt == nil {
+			return "tanpa batas (lepas manual)"
+		}
+		return ev.Claim.ExpiresAt.Local().Format("02 Jan 15:04")
+	}
+	branch := func() string {
+		if ev.Claim == nil || ev.Claim.Branch == "" {
+			return "-"
+		}
+		return ev.Claim.Branch
+	}
+	switch ev.Kind {
+	case envlock.EventClaimed:
+		facts := []map[string]string{fact("Branch", branch()), fact("Sampai", until())}
+		if ev.Claim != nil && ev.Claim.Purpose != "" {
+			facts = append(facts, fact("Keperluan", ev.Claim.Purpose))
+		}
+		if ev.Claim != nil && len(ev.Claim.Members) > 0 {
+			facts = append(facts, fact("Anggota", "@"+strings.Join(ev.Claim.Members, ", @")))
+		}
+		return fmt.Sprintf("🔒 %s di-claim oleh @%s", ev.Env, ev.Actor), "Accent", facts
+	case envlock.EventReleased:
+		t := fmt.Sprintf("✅ %s sekarang kosong", ev.Env)
+		if ev.Claim != nil && ev.Claim.Username != ev.Actor {
+			t = fmt.Sprintf("✅ %s dilepas paksa oleh @%s (sebelumnya @%s)", ev.Env, ev.Actor, ev.Claim.Username)
+		}
+		return t, "Good", nil
+	case envlock.EventExpired:
+		return fmt.Sprintf("⌛ Claim @%s di %s habis, env sekarang kosong", ev.Actor, ev.Env), "Good", nil
+	case envlock.EventExpiring:
+		return fmt.Sprintf("⏰ @%s, claim kamu di %s habis %s. Extend di dashboard kalau masih dipakai.",
+			ev.Actor, ev.Env, until()), "Warning", nil
+	case envlock.EventStillHeld:
+		since := "-"
+		if ev.Claim != nil {
+			since = ev.Claim.StartedAt.Local().Format("02 Jan 15:04")
+		}
+		purpose := "-"
+		if ev.Claim != nil && ev.Claim.Purpose != "" {
+			purpose = ev.Claim.Purpose
+		}
+		return fmt.Sprintf("♾️ @%s masih memegang %s tanpa batas waktu. Lepas di dashboard kalau sudah selesai.", ev.Actor, ev.Env),
+			"Warning", []map[string]string{fact("Sejak", since), fact("Keperluan", purpose), fact("Branch", branch())}
+	case envlock.EventDeployed:
+		icon, color := "🚀", "Default"
+		if ev.Status == "failed" {
+			icon, color = "❌", "Attention"
+		}
+		sha := ev.SHA
+		if len(sha) > 8 {
+			sha = sha[:8]
+		}
+		return fmt.Sprintf("%s @%s deploy ke %s (%s)", icon, ev.Actor, ev.Env, ev.Status), color,
+			[]map[string]string{fact("Project", ev.Project), fact("Ref", ev.Ref), fact("Commit", sha)}
+	case envlock.EventForced:
+		holder := "-"
+		if ev.Claim != nil {
+			holder = "@" + ev.Claim.Username
+		}
+		return fmt.Sprintf("⚠️ FORCE deploy ke %s oleh @%s", ev.Env, ev.Actor), "Attention",
+			[]map[string]string{fact("Pemegang claim", holder), fact("Ref", ev.Ref)}
+	}
+	return string(ev.Kind) + " " + ev.Env, "Default", nil
+}
