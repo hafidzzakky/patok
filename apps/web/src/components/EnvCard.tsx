@@ -1,9 +1,10 @@
-import type { CSSProperties, ReactNode } from 'react'
+import { useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { useExtend, useRelease } from '../api/queries'
 import type { Environment, User } from '../api/types'
 import { ago, clock, formatDuration, remaining } from '../lib/time'
 import { Avatar } from './Avatar'
+import { Topo, Watermark } from './CardOrnaments'
 import { useChanged } from '../lib/motion'
 import { BranchIcon, ClockIcon, ExternalIcon, LockIcon, PlusIcon, RocketIcon, UnlockIcon, UsersIcon } from './icons'
 import { envStatus, isMember, isMine, STATUS } from './status'
@@ -43,14 +44,38 @@ export function EnvCard({ env, me, now, onClaim }: Props) {
   // Flash once when the holder changes (claimed, released, or a teammate's change arriving by refetch).
   const flash = useChanged(`${claim?.id ?? 'free'}:${env.active}`)
 
+  // The ticket divider's holes and the watermark line up with the dashed rule, wherever the
+  // content above it ends; measure it and hand the offset to CSS.
+  const cardRef = useRef<HTMLElement>(null)
+  const ruleRef = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const card = cardRef.current
+    const rule = ruleRef.current
+    if (!card || !rule) return
+    const place = () => card.style.setProperty('--notch-y', `${rule.getBoundingClientRect().top - card.getBoundingClientRect().top}px`)
+    place()
+    const ro = new ResizeObserver(place)
+    ro.observe(card)
+    return () => ro.disconnect()
+  }, [])
+
+  const total =
+    claim?.expiresAt != null ? (new Date(claim.expiresAt).getTime() - new Date(claim.startedAt).getTime()) / 60_000 : 0
+  const pct = claim?.expiresAt != null && total > 0 ? Math.max(3, Math.min(100, (remaining(claim.expiresAt, now) / total) * 100)) : 0
+
   return (
     <article
+      ref={cardRef}
       data-status={status}
       className={`surface env-card card-lift card h-full min-w-0 ${status === 'inactive' ? 'opacity-60' : ''} ${
         flash ? 'state-flash' : ''
       }`}
       style={{ '--flash': STATUS[status].flash, '--tint': STATUS[status].flash } as CSSProperties}
     >
+      <Topo seed={env.name} />
+      <Watermark name={env.name} />
+      <span className="ticket-hole ticket-hole--l" aria-hidden />
+      <span className="ticket-hole ticket-hole--r" aria-hidden />
       <div className="card-body gap-0 p-5">
         <header className="flex min-w-0 items-start justify-between gap-3">
           <div className="min-w-0">
@@ -72,7 +97,7 @@ export function EnvCard({ env, me, now, onClaim }: Props) {
           {claim ? (
             <>
               <div className="flex min-w-0 items-center gap-2.5">
-                <Avatar username={claim.username} size="sm" />
+                <Avatar username={claim.username} size="sm" ring={STATUS[status].dot} />
                 <Truncate text={`@${claim.username}`} className="text-sm font-medium" />
                 {claim.source === 'ci' && <span className="shrink-0 text-xs text-base-content/50">via CI</span>}
               </div>
@@ -86,10 +111,15 @@ export function EnvCard({ env, me, now, onClaim }: Props) {
                     className="text-base-content/80"
                   />
                 ) : (
-                  <span className={`tabular truncate ${status === 'expiring' ? 'font-medium text-warning' : 'text-base-content/80'}`}>
-                    {formatDuration(remaining(claim.expiresAt, now))} lagi{' '}
-                    <span className="text-base-content/50">· s/d {clock(claim.expiresAt!)}</span>
-                  </span>
+                  <div className="min-w-0 flex-1">
+                    <span className={`tabular block truncate ${status === 'expiring' ? 'font-medium text-warning' : 'text-base-content/80'}`}>
+                      {formatDuration(remaining(claim.expiresAt, now))} lagi{' '}
+                      <span className="text-base-content/50">· s/d {clock(claim.expiresAt!)}</span>
+                    </span>
+                    <div className="time-bar mt-1.5" role="presentation">
+                      <span style={{ width: `${pct}%` }} />
+                    </div>
+                  </div>
                 )}
               </Row>
               {claim.members.length > 0 && (
@@ -114,7 +144,8 @@ export function EnvCard({ env, me, now, onClaim }: Props) {
           )}
         </div>
 
-        <div className="mt-4 flex min-w-0 items-center gap-2 border-t border-dashed border-base-content/10 pt-3 text-xs text-base-content/55">
+        <div ref={ruleRef} className="ticket-rule -mx-5 mt-4" aria-hidden />
+        <div className="flex min-w-0 items-center gap-2 pt-3 text-xs text-base-content/55">
           <RocketIcon width={14} height={14} className="shrink-0" />
           {deploy ? (
             <Truncate

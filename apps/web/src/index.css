@@ -22,31 +22,34 @@
     font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif;
     font-feature-settings: 'cv11', 'ss01';
   }
+  :root {
+    --page-bg:
+      radial-gradient(72rem 38rem at -10% -14%, color-mix(in oklch, var(--color-primary) 30%, transparent), transparent 64%),
+      radial-gradient(58rem 32rem at 110% -10%, color-mix(in oklch, var(--brand-sand) 75%, transparent), transparent 62%),
+      radial-gradient(64rem 42rem at 50% 118%, color-mix(in oklch, var(--color-primary) 14%, transparent), transparent 70%);
+  }
+  [data-theme='envlock-dark'] {
+    --page-bg:
+      radial-gradient(70rem 36rem at -10% -12%, color-mix(in oklch, var(--color-primary) 18%, transparent), transparent 62%),
+      radial-gradient(56rem 30rem at 110% -8%, color-mix(in oklch, var(--brand-sand) 9%, transparent), transparent 60%),
+      radial-gradient(60rem 40rem at 50% 115%, color-mix(in oklch, var(--color-primary) 8%, transparent), transparent 70%);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme]) {
+      --page-bg:
+        radial-gradient(70rem 36rem at -10% -12%, color-mix(in oklch, var(--color-primary) 18%, transparent), transparent 62%),
+        radial-gradient(56rem 30rem at 110% -8%, color-mix(in oklch, var(--brand-sand) 9%, transparent), transparent 60%),
+        radial-gradient(60rem 40rem at 50% 115%, color-mix(in oklch, var(--color-primary) 8%, transparent), transparent 70%);
+    }
+  }
   body {
     @apply text-base-content antialiased;
     min-height: 100vh;
     /* A soft page gradient: an olive (primary) wash from the top left, warm sand from the
        top right, settling into the base color. Fixed so it stays put while the page scrolls. */
     background-color: var(--color-base-200);
-    background-image:
-      radial-gradient(72rem 38rem at -10% -14%, color-mix(in oklch, var(--color-primary) 30%, transparent), transparent 64%),
-      radial-gradient(58rem 32rem at 110% -10%, color-mix(in oklch, var(--brand-sand) 75%, transparent), transparent 62%),
-      radial-gradient(64rem 42rem at 50% 118%, color-mix(in oklch, var(--color-primary) 14%, transparent), transparent 70%);
+    background-image: var(--page-bg);
     background-attachment: fixed;
-  }
-  [data-theme='envlock-dark'] body {
-    background-image:
-      radial-gradient(70rem 36rem at -10% -12%, color-mix(in oklch, var(--color-primary) 18%, transparent), transparent 62%),
-      radial-gradient(56rem 30rem at 110% -8%, color-mix(in oklch, var(--brand-sand) 9%, transparent), transparent 60%),
-      radial-gradient(60rem 40rem at 50% 115%, color-mix(in oklch, var(--color-primary) 8%, transparent), transparent 70%);
-  }
-  @media (prefers-color-scheme: dark) {
-    :root:not([data-theme]) body {
-      background-image:
-        radial-gradient(70rem 36rem at -10% -12%, color-mix(in oklch, var(--color-primary) 18%, transparent), transparent 62%),
-        radial-gradient(56rem 30rem at 110% -8%, color-mix(in oklch, var(--brand-sand) 9%, transparent), transparent 60%),
-        radial-gradient(60rem 40rem at 50% 115%, color-mix(in oklch, var(--color-primary) 8%, transparent), transparent 70%);
-    }
   }
   /* Sentence case everywhere; daisyUI's table header is the one place tracked caps would creep in. */
   .table thead th {
@@ -159,6 +162,104 @@
   opacity: 0;
 }
 
+/* ---------------------------------------------------------------- card ornaments */
+/* Topographic contours in the top right corner, fading out toward the content. */
+.env-topo {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: -1;
+  width: 17rem;
+  height: auto;
+  color: color-mix(in oklch, var(--tint, var(--color-base-content)) 70%, var(--color-base-content));
+  opacity: 0.22;
+  pointer-events: none;
+  -webkit-mask-image: radial-gradient(120% 120% at 100% 0%, #000 30%, transparent 72%);
+  mask-image: radial-gradient(120% 120% at 100% 0%, #000 30%, transparent 72%);
+  transition:
+    transform 600ms var(--ease-enter),
+    opacity 300ms var(--ease);
+}
+.env-card[data-status='free'] .env-topo,
+.env-card[data-status='inactive'] .env-topo {
+  opacity: 0.16;
+}
+@media (hover: hover) and (pointer: fine) {
+  .env-card:hover .env-topo {
+    transform: translate(-6px, 4px) scale(1.03);
+    opacity: 0.32;
+  }
+}
+
+/* The env number in outline, bleeding off the bottom right corner behind the footer. */
+.env-watermark {
+  position: absolute;
+  right: -0.35rem;
+  bottom: -1.1rem;
+  z-index: -1;
+  font-size: 5.5rem;
+  line-height: 1;
+  font-weight: 800;
+  letter-spacing: -0.05em;
+  font-variant-numeric: tabular-nums;
+  color: color-mix(in oklch, var(--tint, var(--color-base-content)) 4%, transparent);
+  -webkit-text-stroke: 1px color-mix(in oklch, var(--tint, var(--color-base-content)) 30%, transparent);
+  opacity: 0.6;
+  pointer-events: none;
+  user-select: none;
+  transition: transform 600ms var(--ease-enter);
+}
+@media (hover: hover) and (pointer: fine) {
+  .env-card:hover .env-watermark {
+    transform: translateX(-4px);
+  }
+}
+
+/* Ticket divider: a dashed rule with a punched half-circle on each side, like a claim tag. */
+.ticket-rule {
+  position: relative;
+  border-top: 1.5px dashed color-mix(in oklch, var(--color-base-content) 14%, transparent);
+}
+.ticket-hole {
+  position: absolute;
+  top: calc(var(--notch-y, 70%) - 9px);
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  /* The page color with an inner shadow on the far side reads as a hole punched through. */
+  background-color: var(--color-base-200);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in oklch, var(--color-base-content) 9%, transparent),
+    inset 0 2px 3px -1px color-mix(in oklch, var(--color-base-content) 16%, transparent);
+  pointer-events: none;
+  z-index: 2;
+}
+.ticket-hole--l {
+  left: -10px;
+}
+.ticket-hole--r {
+  right: -10px;
+}
+
+/* Remaining-time bar under the countdown. */
+.time-bar {
+  height: 4px;
+  border-radius: 9999px;
+  background: color-mix(in oklch, var(--color-base-content) 8%, transparent);
+  overflow: hidden;
+}
+.time-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(
+    90deg,
+    color-mix(in oklch, var(--tint) 70%, transparent),
+    var(--tint)
+  );
+  transition: width 900ms var(--ease-enter);
+}
+
 /* ---------------------------------------------------------------- cards */
 .card-lift {
   transition:
@@ -260,6 +361,10 @@
   .state-flash,
   .dot-ping {
     animation: none !important;
+  }
+  .env-card:hover .env-topo,
+  .env-card:hover .env-watermark {
+    transform: none !important;
   }
   *,
   *::before,
