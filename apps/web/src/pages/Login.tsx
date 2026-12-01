@@ -8,33 +8,34 @@ export function Login() {
   const [user, setUser] = useState('')
 
   return (
-    <div className="page-glow grid min-h-screen place-items-center p-4">
-      <div className="card w-full max-w-md border border-base-300 bg-base-100 shadow-xl">
-        <div className="card-body items-center gap-5 text-center">
-          <span className="grid size-16 place-items-center rounded-2xl bg-linear-to-br from-primary to-secondary text-primary-content shadow-lg">
-            <LockIcon width={30} height={30} />
-          </span>
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight">Env Lock</h1>
-            <p className="mt-1 text-base-content/60">Lihat dan claim environment dev sebelum deploy, supaya tidak saling timpa.</p>
-          </div>
+    <div className="grid min-h-screen place-items-center p-4">
+      <div className="w-full max-w-sm">
+        <p className="flex items-center gap-2 font-semibold tracking-tight">
+          <LockIcon width={18} height={18} /> Env Lock
+        </p>
+        <h1 className="mt-6 text-2xl font-semibold tracking-tight">Masuk</h1>
+        <p className="mt-1 text-base-content/60">Claim environment dev sebelum deploy, supaya tidak saling timpa.</p>
+
+        <div className="mt-8">
           {mode.data?.mode === 'dev' ? (
             <form
-              className="w-full space-y-3 text-left"
+              className="space-y-4"
               onSubmit={(e) => {
                 e.preventDefault()
                 window.location.href = loginUrl('dev', user)
               }}
             >
-              <fieldset className="fieldset">
-                <legend className="fieldset-legend">Username GitLab</legend>
-                <input className="input w-full" required value={user} onChange={(e) => setUser(e.target.value)} placeholder="andi" />
-                <p className="text-xs text-base-content/60">Mode dev: login tanpa password, hanya untuk lokal.</p>
-              </fieldset>
+              <div className="space-y-1.5">
+                <label htmlFor="dev-user" className="text-sm font-medium">
+                  Username GitLab
+                </label>
+                <input id="dev-user" className="input w-full" required value={user} onChange={(e) => setUser(e.target.value)} placeholder="andi" />
+                <p className="text-[13px] text-base-content/60">Mode dev: tanpa password, hanya untuk lokal.</p>
+              </div>
               <button className="btn btn-primary w-full">Masuk</button>
             </form>
           ) : (
-            <a className="btn btn-primary btn-wide" href={loginUrl('gitlab')}>
+            <a className="btn btn-primary w-full" href={loginUrl('gitlab')}>
               <GitLabIcon /> Masuk dengan GitLab
             </a>
           )}

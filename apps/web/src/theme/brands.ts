@@ -1,18 +1,19 @@
 import { useCallback, useEffect, useState } from 'react'
 
-/** Brand presets defined in theme.css. 'indigo' is the default (no data-brand). */
+/** Brand presets defined in theme.css. 'blue' is the default (no data-brand). */
 export const BRANDS = [
-  { id: 'indigo', label: 'Indigo' },
-  { id: 'violet', label: 'Violet' },
-  { id: 'fuchsia', label: 'Fuchsia' },
+  { id: 'blue', label: 'Biru' },
   { id: 'teal', label: 'Teal' },
-  { id: 'sky', label: 'Sky' },
   { id: 'slate', label: 'Slate' },
+  { id: 'graphite', label: 'Grafit' },
 ] as const
 export type BrandId = (typeof BRANDS)[number]['id']
+const DEFAULT_BRAND: BrandId = 'blue'
+const isBrand = (v: string | null): v is BrandId => BRANDS.some((b) => b.id === v)
 
 export type Mode = 'system' | 'light' | 'dark'
 const THEME_BY_MODE: Record<Mode, string | null> = { system: null, light: 'envlock', dark: 'envlock-dark' }
+const isMode = (v: string | null): v is Mode => v === 'system' || v === 'light' || v === 'dark'
 
 const read = (k: string) => {
   try {
@@ -34,14 +35,21 @@ function apply(mode: Mode, brand: BrandId) {
   const theme = THEME_BY_MODE[mode]
   if (theme) html.setAttribute('data-theme', theme)
   else html.removeAttribute('data-theme')
-  if (brand === 'indigo') html.removeAttribute('data-brand')
+  if (brand === DEFAULT_BRAND) html.removeAttribute('data-brand')
   else html.setAttribute('data-brand', brand)
 }
 
 /** Per-viewer theme preferences (light/dark/system and brand color), persisted locally. */
 export function useThemePrefs() {
-  const [mode, setModeState] = useState<Mode>(() => (read('envlock.mode') as Mode) ?? 'system')
-  const [brand, setBrandState] = useState<BrandId>(() => (read('envlock.brand') as BrandId) ?? 'indigo')
+  const [mode, setModeState] = useState<Mode>(() => {
+    const v = read('envlock.mode')
+    return isMode(v) ? v : 'system'
+  })
+  // A saved preset that no longer exists (e.g. an old "indigo") falls back to the default.
+  const [brand, setBrandState] = useState<BrandId>(() => {
+    const v = read('envlock.brand')
+    return isBrand(v) ? v : DEFAULT_BRAND
+  })
 
   useEffect(() => apply(mode, brand), [mode, brand])
 

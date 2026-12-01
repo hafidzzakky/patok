@@ -21,16 +21,13 @@ export const isMember = (env: Environment, me: User) =>
   !!env.claim?.members.some((m) => m.toLowerCase() === me.username.toLowerCase())
 
 /**
- * Status → daisyUI semantic color. Full class names are spelled out so Tailwind's
- * scanner keeps them; the actual colors live in theme/theme.css.
+ * Status → daisyUI semantic color, shown as a dot and a word (no pills, no colored bars).
+ * Full class names are spelled out so Tailwind's scanner keeps them; colors live in theme/theme.css.
  */
-export const STATUS: Record<
-  EnvStatus,
-  { label: string; badge: string; text: string; bar: string; dot: string; progress: string }
-> = {
-  free: { label: 'Kosong', badge: 'badge-success', text: 'text-success', bar: 'bg-success', dot: 'status-success', progress: 'text-success' },
-  mine: { label: 'Punyamu', badge: 'badge-primary', text: 'text-primary', bar: 'bg-primary', dot: 'status-primary', progress: 'text-primary' },
-  held: { label: 'Dipakai', badge: 'badge-error', text: 'text-error', bar: 'bg-error', dot: 'status-error', progress: 'text-error' },
-  expiring: { label: 'Hampir habis', badge: 'badge-warning', text: 'text-warning', bar: 'bg-warning', dot: 'status-warning', progress: 'text-warning' },
-  inactive: { label: 'Nonaktif', badge: 'badge-neutral', text: 'text-base-content/50', bar: 'bg-base-300', dot: 'status-neutral', progress: 'text-base-content/40' },
+export const STATUS: Record<EnvStatus, { label: string; text: string; dot: string }> = {
+  free: { label: 'Kosong', text: 'text-success', dot: 'bg-success' },
+  mine: { label: 'Punyamu', text: 'text-primary', dot: 'bg-primary' },
+  held: { label: 'Dipakai', text: 'text-error', dot: 'bg-error' },
+  expiring: { label: 'Hampir habis', text: 'text-warning', dot: 'bg-warning' },
+  inactive: { label: 'Nonaktif', text: 'text-base-content/50', dot: 'bg-base-content/30' },
 }

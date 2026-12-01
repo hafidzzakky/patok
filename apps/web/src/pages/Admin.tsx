@@ -10,7 +10,7 @@ export function Admin() {
   return (
     <div className="space-y-8">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">Admin</h1>
+        <h1 className="text-2xl font-semibold tracking-tight sm:text-[28px]">Admin</h1>
         <p className="mt-1 text-base-content/60">Kelola environment, group, dan notifikasi Teams. Tidak perlu deploy ulang.</p>
       </div>
 
@@ -28,7 +28,7 @@ export function Admin() {
             {update.error.message}
           </div>
         )}
-        <div className="overflow-x-auto rounded-box border border-base-300 bg-base-100 shadow-sm">
+        <div className="overflow-x-auto rounded-box border border-base-300 bg-base-100">
           <table className="table">
             <thead>
               <tr>
@@ -42,11 +42,11 @@ export function Admin() {
             <tbody>
               {envs.data?.map((e) => (
                 <tr key={e.name} className={e.active ? '' : 'opacity-50'}>
-                  <td className="font-mono text-sm font-medium">{e.name}</td>
+                  <td className="max-w-48 truncate font-mono text-sm font-medium" title={e.name}>{e.name}</td>
                   <td>
-                    <span className="badge badge-ghost">{e.groupName}</span>
+                    <span className="text-base-content/80">{e.groupName}</span>
                   </td>
-                  <td className="font-mono text-xs">{e.namespace}</td>
+                  <td className="max-w-48 truncate font-mono text-xs" title={e.namespace}>{e.namespace}</td>
                   <td>
                     <InlineEdit
                       value={e.url}
@@ -75,15 +75,15 @@ export function Admin() {
         <h2 className="text-lg font-semibold">Group & notifikasi Teams</h2>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {groups.data?.map((g) => (
-            <div key={g.slug} className="flex items-center justify-between rounded-box border border-base-300 bg-base-100 p-4 shadow-sm">
-              <div>
-                <p className="font-semibold">{g.name}</p>
-                <p className="font-mono text-xs text-base-content/50">{g.slug}</p>
+            <div key={g.slug} className="flex items-center justify-between gap-3 rounded-box border border-base-300 bg-base-100 p-4">
+              <div className="min-w-0">
+                <p className="truncate font-semibold" title={g.name}>{g.name}</p>
+                <p className="truncate font-mono text-xs text-base-content/50">{g.slug}</p>
               </div>
               {g.hasWebhook ? (
-                <span className="badge badge-success badge-soft">webhook terpasang</span>
+                <span className="flex shrink-0 items-center gap-1.5 text-[13px] text-success"><span className="size-2 rounded-full bg-success" />Webhook sendiri</span>
               ) : (
-                <span className="badge badge-ghost">webhook default</span>
+                <span className="shrink-0 text-[13px] text-base-content/50">Webhook default</span>
               )}
             </div>
           ))}
@@ -115,7 +115,7 @@ function NewEnvironmentForm({ groups }: { groups: { slug: string; name: string }
   }
 
   return (
-    <form className="card border border-base-300 bg-base-100 shadow-sm" onSubmit={submit}>
+    <form className="card border border-base-300 bg-base-100" onSubmit={submit}>
       <div className="card-body">
         <h2 className="card-title text-base">Tambah environment</h2>
         <div className="grid gap-x-4 sm:grid-cols-2">
@@ -176,7 +176,7 @@ function GroupForm() {
   }
 
   return (
-    <form className="card border border-base-300 bg-base-100 shadow-sm" onSubmit={submit}>
+    <form className="card border border-base-300 bg-base-100" onSubmit={submit}>
       <div className="card-body">
         <h2 className="card-title text-base">Tambah / ubah group</h2>
         <p className="text-sm text-base-content/60">Isi slug yang sudah ada untuk mengganti nama atau webhook Teams-nya.</p>

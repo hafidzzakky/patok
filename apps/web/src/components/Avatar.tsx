@@ -1,25 +1,16 @@
-/** Initials avatar whose tint is derived from the username, so each person is recognisable at a glance. */
-const TINTS = ['bg-primary/15 text-primary', 'bg-secondary/15 text-secondary', 'bg-base-300 text-base-content/80', 'bg-info/15 text-info']
-
+/** Quiet initials avatar; one neutral style so people, not colors, carry the meaning. */
 export function Avatar({ username, src, size = 'md' }: { username: string; src?: string; size?: 'sm' | 'md' }) {
-  const dim = size === 'sm' ? 'w-7 text-xs' : 'w-9 text-sm'
+  const dim = size === 'sm' ? 'size-6 text-[11px]' : 'size-8 text-xs'
   if (src) {
-    return (
-      <div className="avatar">
-        <div className={`${dim} rounded-full`}>
-          <img src={src} alt="" />
-        </div>
-      </div>
-    )
+    return <img src={src} alt="" className={`${dim} shrink-0 rounded-full object-cover`} />
   }
-  let h = 0
-  for (const ch of username) h = (h * 31 + ch.charCodeAt(0)) >>> 0
   const initials = username.replace(/[^a-zA-Z0-9]/g, '').slice(0, 2).toUpperCase() || '?'
   return (
-    <div className="avatar avatar-placeholder">
-      <div className={`${dim} rounded-full font-semibold ${TINTS[h % TINTS.length]}`}>
-        <span>{initials}</span>
-      </div>
-    </div>
+    <span
+      aria-hidden
+      className={`${dim} grid shrink-0 place-items-center rounded-full bg-base-200 font-semibold text-base-content/70 ring-1 ring-base-300`}
+    >
+      {initials}
+    </span>
   )
 }

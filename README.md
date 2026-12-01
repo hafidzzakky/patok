@@ -46,12 +46,19 @@ Identitas yang dipakai adalah **username GitLab**: login dashboard memakai GitLa
 
 ## Tema & warna
 
-UI memakai **daisyUI v5**. Semua warna diatur di satu file: [`apps/web/src/theme/theme.css`](apps/web/src/theme/theme.css).
+UI memakai **daisyUI v5**, dengan arah desain yang diadaptasi dari prinsip [Taste Skill](https://www.tasteskill.dev/) (skill-nya sendiri tidak dipasang, karena ditujukan untuk landing page):
 
-- **Ganti warna primary untuk semua orang:** ubah `--brand-primary` (dan `--brand-primary-content` untuk teks di atasnya) di blok `:root`. Tema light dan dark sama-sama mengambil warna dari sini; versi dark otomatis dibuat sedikit lebih terang.
-- **Tambah preset:** tambah blok `[data-brand="nama"]` di `theme.css`, lalu daftarkan di `apps/web/src/theme/brands.ts`. Preset langsung muncul di menu 🎨.
+- **Satu sistem.** Satu resep kartu (border 1px, tanpa bayangan saat diam, naik 2px saat hover), satu gaya tombol utama dan satu tombol sekunder (outline).
+- **Tanpa dekorasi generik.** Tidak ada garis warna di kartu, gradien, kotak ikon berwarna, atau emoji. Status cukup titik dan kata.
+- **Teks panjang tidak merusak layout.** Nama env, branch, username, anggota, project, dan URL dipotong dengan elipsis; teks lengkap muncul sebagai tooltip (`src/components/Truncate.tsx`).
+- **Warna dipakai jarang**, dan tidak memakai violet/lavender.
+
+Semua warna diatur di satu file: [`apps/web/src/theme/theme.css`](apps/web/src/theme/theme.css).
+
+- **Ganti warna primary untuk semua orang:** ubah `--brand-primary` (dan `--brand-primary-content`) di blok `:root`. Tema light dan dark sama-sama mengambil warna dari sini.
+- **Tambah preset:** tambah blok `[data-brand="nama"]` di `theme.css`, lalu daftarkan di `apps/web/src/theme/brands.ts`. Preset bawaan: Biru (default), Teal, Slate, Grafit.
 - **Per pengguna:** setiap orang bisa memilih mode Terang/Gelap/Sistem dan warna utama dari menu 🎨 di navbar (disimpan di browser masing-masing).
-- Komponen hanya memakai warna semantik daisyUI (`primary`, `success`, `error`, `warning`, `base-*`); tidak ada warna yang di-hardcode. Pemetaan status env ada di `apps/web/src/components/status.ts`: hijau = kosong, primary = punyamu, merah = dipakai, kuning = hampir habis.
+- Komponen hanya memakai warna semantik daisyUI; pemetaan status env ada di `apps/web/src/components/status.ts`: hijau = kosong, primary = punyamu, merah = dipakai, kuning = hampir habis.
 - Hindari primary yang mirip warna status (misalnya hijau), karena status "punyamu" jadi sulit dibedakan dari "kosong".
 
 ![Menu tema](docs/screenshots/theme-menu.png)

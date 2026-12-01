@@ -5,68 +5,66 @@ import { Avatar } from './Avatar'
 import { LockIcon } from './icons'
 import { ThemeMenu } from './ThemeMenu'
 
+// Current page: the word darkens and gets a 2px bar under it; no pill.
+const navLink = ({ isActive }: { isActive: boolean }) =>
+  `relative flex h-14 items-center text-sm transition-colors ${
+    isActive
+      ? 'font-medium text-base-content after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:bg-base-content'
+      : 'text-base-content/60 hover:text-base-content'
+  }`
+
 export function Layout({ user }: { user: User }) {
   const logout = useLogout()
-  const link = ({ isActive }: { isActive: boolean }) => (isActive ? 'bg-primary/10 font-medium text-primary' : '')
 
   return (
     <div className="min-h-screen">
-      <header className="sticky top-0 z-30 border-b border-base-300 bg-base-100/80 backdrop-blur">
-        <div className="navbar mx-auto max-w-7xl gap-2 px-4">
-          <div className="flex-1 gap-2 sm:flex sm:items-center sm:gap-6">
-            <NavLink to="/" className="flex items-center gap-2.5">
-              <span className="grid size-9 place-items-center rounded-xl bg-linear-to-br from-primary to-secondary text-primary-content shadow-sm">
-                <LockIcon />
-              </span>
-              <span className="text-lg font-bold tracking-tight">Env Lock</span>
+      <header className="sticky top-0 z-30 border-b border-base-300 bg-base-100">
+        <div className="mx-auto flex h-14 max-w-7xl items-center gap-6 px-4 sm:px-6">
+          <NavLink to="/" className="flex shrink-0 items-center gap-2 font-semibold tracking-tight">
+            <LockIcon width={18} height={18} />
+            Env Lock
+          </NavLink>
+          <nav className="hidden items-center gap-6 sm:flex" aria-label="Utama">
+            <NavLink to="/" end className={navLink}>
+              Dashboard
             </NavLink>
-            <ul className="menu menu-horizontal hidden gap-1 px-0 sm:flex">
-              <li>
-                <NavLink to="/" end className={link}>
-                  Dashboard
-                </NavLink>
-              </li>
-              {user.isAdmin && (
+            {user.isAdmin && (
+              <NavLink to="/admin" className={navLink}>
+                Admin
+              </NavLink>
+            )}
+          </nav>
+
+          <div className="ml-auto flex items-center gap-1">
+            <ThemeMenu />
+            <div className="dropdown dropdown-end">
+              <div tabIndex={0} role="button" className="btn btn-ghost h-10 min-h-10 gap-2 px-2" aria-label="Akun">
+                <Avatar username={user.username} src={user.avatarUrl} size="sm" />
+                <span className="hidden max-w-40 truncate text-sm font-medium sm:inline">@{user.username}</span>
+              </div>
+              <ul tabIndex={0} className="menu dropdown-content z-40 mt-2 w-56 rounded-box border border-base-300 bg-base-100 p-2">
+                <li className="menu-title min-w-0">
+                  <span className="truncate" title={user.name || user.username}>
+                    {user.name || user.username}
+                    {user.isAdmin && <span className="ml-1 font-normal text-base-content/50">· admin</span>}
+                  </span>
+                </li>
+                {user.isAdmin && (
+                  <li className="sm:hidden">
+                    <NavLink to="/admin">Admin</NavLink>
+                  </li>
+                )}
                 <li>
-                  <NavLink to="/admin" className={link}>
-                    Admin
-                  </NavLink>
+                  <button onClick={() => logout.mutate()}>Keluar</button>
                 </li>
-              )}
-            </ul>
-          </div>
-
-          <ThemeMenu />
-
-          <div className="dropdown dropdown-end">
-            <div tabIndex={0} role="button" className="btn btn-ghost gap-2 px-2">
-              <Avatar username={user.username} src={user.avatarUrl} size="sm" />
-              <span className="hidden text-sm font-medium sm:inline">@{user.username}</span>
+              </ul>
             </div>
-            <ul tabIndex={0} className="menu dropdown-content z-40 mt-2 w-56 rounded-box border border-base-300 bg-base-100 p-2 shadow-lg">
-              <li className="menu-title">
-                <span>
-                  {user.name || user.username}
-                  {user.isAdmin && <span className="badge badge-primary badge-xs ml-2">admin</span>}
-                </span>
-              </li>
-              {user.isAdmin && (
-                <li className="sm:hidden">
-                  <NavLink to="/admin">Admin</NavLink>
-                </li>
-              )}
-              <li>
-                <button onClick={() => logout.mutate()}>Keluar</button>
-              </li>
-            </ul>
           </div>
         </div>
       </header>
 
-      <main className="page-glow">
-        <div className="mx-auto max-w-7xl px-4 py-6 sm:py-8">
-          <Outlet />
-        </div>
+      <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6 sm:py-10">
+        <Outlet />
       </main>
     </div>
   )

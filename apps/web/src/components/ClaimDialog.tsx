@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useClaim } from '../api/queries'
 import type { Policy } from '../api/types'
 import { formatDuration, parseUsernames } from '../lib/time'
-import { AlertIcon, BranchIcon, ClockIcon, InfinityIcon, LockIcon, UsersIcon } from './icons'
+import { AlertIcon, BranchIcon, ClockIcon, InfinityIcon, UsersIcon } from './icons'
 
 const PRESETS = [60, 120, 240, 480]
 /** Sentinel for the "no time limit" choice. */
@@ -64,14 +64,11 @@ export function ClaimDialog({ envName, policy, onClose }: Props) {
   return (
     <dialog ref={ref} className="modal modal-bottom sm:modal-middle" onClose={onClose}>
       <form onSubmit={submit} className="modal-box space-y-5">
-        <div className="flex items-center gap-3">
-          <div className="grid size-11 place-items-center rounded-xl bg-primary/15 text-primary">
-            <LockIcon />
-          </div>
-          <div>
-            <h3 className="text-lg font-semibold">Claim {envName}</h3>
-            <p className="text-sm text-base-content/60">Orang lain tidak bisa deploy ke env ini selama kamu pegang.</p>
-          </div>
+        <div className="min-w-0">
+          <h3 className="truncate text-lg font-semibold" title={envName ?? ''}>
+            Claim {envName}
+          </h3>
+          <p className="text-sm text-base-content/60">Orang lain tidak bisa deploy ke env ini selama kamu pegang.</p>
         </div>
 
         <fieldset className="fieldset">
@@ -85,7 +82,7 @@ export function ClaimDialog({ envName, policy, onClose }: Props) {
                 key={m}
                 aria-pressed={m === minutes}
                 className={`btn ${m === INDEFINITE ? 'col-span-full' : ''} ${
-                  m === minutes ? (m === INDEFINITE ? 'btn-warning' : 'btn-primary') : 'btn-soft'
+                  m === minutes ? 'btn-neutral' : 'btn-outline border-base-300 font-normal hover:border-base-content/30 hover:bg-base-200 hover:text-base-content'
                 }`}
                 onClick={() => setMinutes(m)}
               >

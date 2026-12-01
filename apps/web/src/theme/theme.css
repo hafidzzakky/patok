@@ -6,59 +6,37 @@
  * Tambah preset warna:  tambah blok [data-brand="nama"] di bagian PRESET dan
  *                       daftarkan namanya di src/theme/brands.ts.
  *
- * Catatan: hindari primary yang mirip warna status (hijau = kosong, merah =
- * dipakai, kuning = hampir habis). Primary dipakai untuk status "punyamu",
- * jadi primary hijau membuat "punyamu" tidak bisa dibedakan dari "kosong".
+ * Aturan warna (diadaptasi dari Taste Skill, tasteskill.dev):
+ * - Primary dipakai jarang: tombol utama, status "punyamu", link. Selebihnya
+ *   tinta dan abu-abu netral.
+ * - Jangan violet/lavender (hue OKLCH ±270–330); terasa generik.
+ * - Jangan primary yang mirip warna status (hijau = kosong, merah = dipakai,
+ *   kuning = hampir habis), supaya "punyamu" tetap bisa dibedakan.
  *
  * Semua komponen hanya memakai warna semantik daisyUI (primary, success,
- * error, warning, base-*), jadi tidak ada warna yang di-hardcode di komponen.
- *
- * Makna status environment (dipakai di src/components/status.ts):
- *   success = kosong · primary = punyamu · error = dipakai orang lain
- *   warning = hampir habis · neutral = nonaktif
+ * error, warning, base-*); tidak ada warna yang di-hardcode di komponen.
+ * Makna status environment ada di src/components/status.ts.
  * ========================================================================== */
 
 /* ---------------------------------------------------------------- BRAND */
 :root,
-[data-brand='indigo'] {
-  --brand-primary: oklch(54% 0.22 275); /* indigo */
-  --brand-primary-content: oklch(98% 0.01 275);
-  --brand-secondary: oklch(62% 0.2 320);
-  --brand-secondary-content: oklch(98% 0.01 320);
-  --brand-accent: oklch(70% 0.14 195);
-  --brand-accent-content: oklch(20% 0.03 195);
+[data-brand='blue'] {
+  --brand-primary: oklch(52% 0.16 255);
+  --brand-primary-content: oklch(98.5% 0.005 255);
 }
 
 /* ---------------------------------------------------------------- PRESET */
-[data-brand='violet'] {
-  --brand-primary: oklch(55% 0.23 300);
-  --brand-primary-content: oklch(98% 0.01 300);
-  --brand-secondary: oklch(62% 0.2 340);
-  --brand-accent: oklch(72% 0.13 200);
-}
 [data-brand='teal'] {
-  --brand-primary: oklch(55% 0.11 210);
-  --brand-primary-content: oklch(98% 0.01 210);
-  --brand-secondary: oklch(58% 0.16 260);
-  --brand-accent: oklch(78% 0.13 90);
-}
-[data-brand='fuchsia'] {
-  --brand-primary: oklch(58% 0.24 330);
-  --brand-primary-content: oklch(98% 0.01 330);
-  --brand-secondary: oklch(58% 0.2 285);
-  --brand-accent: oklch(72% 0.13 200);
-}
-[data-brand='sky'] {
-  --brand-primary: oklch(60% 0.16 240);
-  --brand-primary-content: oklch(98% 0.01 240);
-  --brand-secondary: oklch(58% 0.18 285);
-  --brand-accent: oklch(75% 0.13 175);
+  --brand-primary: oklch(52% 0.1 205);
+  --brand-primary-content: oklch(98.5% 0.005 205);
 }
 [data-brand='slate'] {
-  --brand-primary: oklch(40% 0.04 260);
-  --brand-primary-content: oklch(98% 0.005 260);
-  --brand-secondary: oklch(55% 0.12 250);
-  --brand-accent: oklch(72% 0.12 180);
+  --brand-primary: oklch(45% 0.05 250);
+  --brand-primary-content: oklch(98.5% 0.005 250);
+}
+[data-brand='graphite'] {
+  --brand-primary: oklch(26% 0.005 260);
+  --brand-primary-content: oklch(98.5% 0 0);
 }
 
 /* ---------------------------------------------------------------- LIGHT */
@@ -69,34 +47,35 @@
 
   --color-primary: var(--brand-primary);
   --color-primary-content: var(--brand-primary-content);
-  --color-secondary: var(--brand-secondary);
-  --color-secondary-content: var(--brand-secondary-content);
-  --color-accent: var(--brand-accent);
-  --color-accent-content: var(--brand-accent-content);
+  --color-secondary: oklch(45% 0.01 260);
+  --color-secondary-content: oklch(98% 0 0);
+  --color-accent: var(--brand-primary);
+  --color-accent-content: var(--brand-primary-content);
 
+  /* Warm-neutral page, white cards one clear step above it. */
   --color-base-100: oklch(100% 0 0);
-  --color-base-200: oklch(97.5% 0.004 265);
-  --color-base-300: oklch(92.5% 0.008 265);
-  --color-base-content: oklch(24% 0.02 265);
-  --color-neutral: oklch(32% 0.02 265);
-  --color-neutral-content: oklch(97% 0.005 265);
+  --color-base-200: oklch(96.6% 0.003 95);
+  --color-base-300: oklch(90.5% 0.004 95);
+  --color-base-content: oklch(23% 0.008 260);
+  --color-neutral: oklch(26% 0.008 260);
+  --color-neutral-content: oklch(97% 0 0);
 
-  --color-info: oklch(62% 0.15 240);
-  --color-info-content: oklch(98% 0.01 240);
-  --color-success: oklch(62% 0.16 150);
-  --color-success-content: oklch(98% 0.02 150);
-  --color-warning: oklch(76% 0.16 70);
-  --color-warning-content: oklch(25% 0.05 70);
-  --color-error: oklch(58% 0.21 25);
+  --color-info: oklch(55% 0.13 245);
+  --color-info-content: oklch(98% 0.01 245);
+  --color-success: oklch(55% 0.13 152);
+  --color-success-content: oklch(98% 0.02 152);
+  --color-warning: oklch(64% 0.15 62);
+  --color-warning-content: oklch(98% 0.02 62);
+  --color-error: oklch(55% 0.19 25);
   --color-error-content: oklch(98% 0.01 25);
 
-  --radius-selector: 1rem;
-  --radius-field: 0.6rem;
-  --radius-box: 1rem;
+  --radius-selector: 0.5rem;
+  --radius-field: 0.5rem;
+  --radius-box: 0.75rem;
   --size-selector: 0.25rem;
   --size-field: 0.25rem;
   --border: 1px;
-  --depth: 1;
+  --depth: 0;
   --noise: 0;
 }
 
@@ -106,33 +85,34 @@
   prefersdark: true;
   color-scheme: dark;
 
-  /* Sedikit lebih terang supaya tetap kontras di latar gelap. */
-  --color-primary: oklch(from var(--brand-primary) calc(l + 0.1) c h);
-  --color-primary-content: oklch(from var(--brand-primary) 18% 0.03 h);
-  --color-secondary: oklch(from var(--brand-secondary) calc(l + 0.08) c h);
-  --color-secondary-content: oklch(from var(--brand-secondary) 18% 0.03 h);
-  --color-accent: var(--brand-accent);
-  --color-accent-content: var(--brand-accent-content);
+  /* A step lighter so it keeps contrast on the dark ground. */
+  --color-primary: oklch(from var(--brand-primary) max(l, 0.68) c h);
+  --color-primary-content: oklch(from var(--brand-primary) 18% 0.02 h);
+  --color-secondary: oklch(75% 0.01 260);
+  --color-secondary-content: oklch(18% 0 0);
+  --color-accent: oklch(from var(--brand-primary) max(l, 0.68) c h);
+  --color-accent-content: oklch(from var(--brand-primary) 18% 0.02 h);
 
-  --color-base-100: oklch(22% 0.015 265);
-  --color-base-200: oklch(18.5% 0.014 265);
-  --color-base-300: oklch(28% 0.018 265);
-  --color-base-content: oklch(92% 0.01 265);
-  --color-neutral: oklch(34% 0.02 265);
-  --color-neutral-content: oklch(92% 0.01 265);
+  /* Near-black page, cards one step up; almost no hue. */
+  --color-base-100: oklch(20.5% 0.004 260);
+  --color-base-200: oklch(15.5% 0.003 260);
+  --color-base-300: oklch(29% 0.005 260);
+  --color-base-content: oklch(93% 0.004 260);
+  --color-neutral: oklch(32% 0.005 260);
+  --color-neutral-content: oklch(93% 0 0);
 
-  --color-info: oklch(70% 0.13 240);
-  --color-info-content: oklch(20% 0.04 240);
-  --color-success: oklch(72% 0.15 150);
-  --color-success-content: oklch(20% 0.04 150);
-  --color-warning: oklch(80% 0.15 75);
-  --color-warning-content: oklch(22% 0.05 75);
-  --color-error: oklch(68% 0.19 22);
-  --color-error-content: oklch(20% 0.04 22);
+  --color-info: oklch(72% 0.11 245);
+  --color-info-content: oklch(18% 0.03 245);
+  --color-success: oklch(74% 0.14 152);
+  --color-success-content: oklch(18% 0.03 152);
+  --color-warning: oklch(80% 0.14 72);
+  --color-warning-content: oklch(20% 0.04 72);
+  --color-error: oklch(70% 0.17 25);
+  --color-error-content: oklch(18% 0.03 25);
 
-  --radius-selector: 1rem;
-  --radius-field: 0.6rem;
-  --radius-box: 1rem;
+  --radius-selector: 0.5rem;
+  --radius-field: 0.5rem;
+  --radius-box: 0.75rem;
   --size-selector: 0.25rem;
   --size-field: 0.25rem;
   --border: 1px;
