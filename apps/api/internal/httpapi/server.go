@@ -14,8 +14,8 @@ import (
 	"github.com/gofiber/fiber/v2/middleware/logger"
 	"github.com/gofiber/fiber/v2/middleware/recover"
 
-	"github.com/hafidzzakky/hantam/apps/api/internal/auth"
-	"github.com/hafidzzakky/hantam/apps/api/internal/patok"
+	"github.com/hafidzzakky/patok/apps/api/internal/auth"
+	"github.com/hafidzzakky/patok/apps/api/internal/patok"
 )
 
 type Server struct {

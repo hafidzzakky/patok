@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hafidzzakky/hantam/apps/api/internal/patok"
+	"github.com/hafidzzakky/patok/apps/api/internal/patok"
 )
 
 type Teams struct {

@@ -19,7 +19,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"golang.org/x/oauth2"
 
-	"github.com/hafidzzakky/hantam/apps/api/internal/config"
+	"github.com/hafidzzakky/patok/apps/api/internal/config"
 )
 
 const (

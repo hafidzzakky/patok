@@ -11,8 +11,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/hafidzzakky/hantam/apps/api/internal/db"
-	"github.com/hafidzzakky/hantam/apps/api/internal/patok"
+	"github.com/hafidzzakky/patok/apps/api/internal/db"
+	"github.com/hafidzzakky/patok/apps/api/internal/patok"
 )
 
 // These are integration tests against a real Postgres. Set TEST_DATABASE_URL to run them, e.g.

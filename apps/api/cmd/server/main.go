@@ -9,12 +9,12 @@ import (
 	"time"
 	_ "time/tzdata" // lets TZ=Asia/Jakarta work in a minimal container image
 
-	"github.com/hafidzzakky/hantam/apps/api/internal/auth"
-	"github.com/hafidzzakky/hantam/apps/api/internal/config"
-	"github.com/hafidzzakky/hantam/apps/api/internal/db"
-	"github.com/hafidzzakky/hantam/apps/api/internal/httpapi"
-	"github.com/hafidzzakky/hantam/apps/api/internal/notify"
-	"github.com/hafidzzakky/hantam/apps/api/internal/patok"
+	"github.com/hafidzzakky/patok/apps/api/internal/auth"
+	"github.com/hafidzzakky/patok/apps/api/internal/config"
+	"github.com/hafidzzakky/patok/apps/api/internal/db"
+	"github.com/hafidzzakky/patok/apps/api/internal/httpapi"
+	"github.com/hafidzzakky/patok/apps/api/internal/notify"
+	"github.com/hafidzzakky/patok/apps/api/internal/patok"
 )
 
 func main() {
