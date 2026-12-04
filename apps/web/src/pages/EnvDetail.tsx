@@ -1,7 +1,16 @@
 import { useMemo, useState, type CSSProperties, type ReactNode } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { useEnvironment, useExtend, useHistory, useRelease, useUpdateMembers } from '../api/queries'
-import type { Claim, Deployment, Environment, History, Me } from '../api/types'
+import {
+  useEnvironment,
+  useExtend,
+  useHistory,
+  useRelease,
+  useServices,
+  useSessionExtend,
+  useSessionMembers,
+  useSessionRelease,
+} from '../api/queries'
+import type { Claim, Deployment, Environment, History, Me, Running } from '../api/types'
 import { Avatar } from '../components/Avatar'
 import { Topo, Watermark } from '../components/CardOrnaments'
 import { ClaimDialog } from '../components/ClaimDialog'
@@ -19,9 +28,23 @@ import {
   UnlockIcon,
   UsersIcon,
   ServerIcon,
+  LayersIcon,
+  XIcon,
 } from '../components/icons'
 import { Segmented } from '../components/Segmented'
-import { canDeploy, envStatus, holds, isExpiring, serviceClaims, STATUS, wholeClaim } from '../components/status'
+import {
+  canDeploy,
+  envStatus,
+  holds,
+  scopeName,
+  serviceClaims,
+  sessionCanDeploy,
+  sessionExpiring,
+  sessions,
+  STATUS,
+  wholeClaim,
+  type Session,
+} from '../components/status'
 import { PeoplePicker } from '../components/Pickers'
 import { StatusLabel } from '../components/StatusLabel'
 import { useToast } from '../components/Toast'
@@ -63,6 +86,8 @@ export function EnvDetail({ me }: { me: Me }) {
       <Hero env={e} me={me} now={now} onClaim={() => setClaiming(e)} />
 
       <Stats history={history.data} now={now} />
+
+      <Versions env={e} now={now} />
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
         <Activity history={history.data} loading={history.isPending} now={now} />
@@ -127,8 +152,8 @@ function Hero({ env, me, now, onClaim }: { env: Environment; me: Me; now: number
                   {services.length} service sedang dipakai. Service lain di env ini masih bisa di-claim.
                 </p>
                 <ul className="mt-3 divide-y divide-base-content/8 rounded-box border border-base-content/8 bg-base-100/70">
-                  {services.map((c) => (
-                    <ServiceClaimRow key={c.id} claim={c} me={me} now={now} />
+                  {sessions(services).map((x) => (
+                    <SessionRow key={x.username} env={env} session={x} me={me} now={now} />
                   ))}
                 </ul>
               </div>
@@ -219,6 +244,7 @@ function Hero({ env, me, now, onClaim }: { env: Environment; me: Me; now: number
               <p className="text-[13px] text-base-content/55">Service dipakai</p>
               <p className="tabular mt-1 text-3xl font-semibold tracking-tight">{services.length}</p>
               <p className="mt-1 text-sm text-base-content/55">
+                {sessions(services).length > 1 && `oleh ${sessions(services).length} orang · `}
                 {services.filter((c) => canDeploy(c, me.user)).length > 0
                   ? `${services.filter((c) => canDeploy(c, me.user)).length} di antaranya milikmu atau timmu`
                   : 'Belum ada yang milikmu'}
@@ -232,59 +258,99 @@ function Hero({ env, me, now, onClaim }: { env: Environment; me: Me; now: number
   )
 }
 
-/** One service claim in the hero: who, which service, branch, time left, and actions for its holder or an admin. */
-function ServiceClaimRow({ claim: c, me, now }: { claim: Claim; me: Me; now: number }) {
-  const extend = useExtend()
-  const release = useRelease()
+/**
+ * Everything one person holds in the env, as one row: their services, branch, the shared end time,
+ * and session-wide actions (+1 jam, lepas semua) for the holder or an admin. A single service can
+ * still be let go from its chip.
+ */
+function SessionRow({ env, session: x, me, now }: { env: Environment; session: Session; me: Me; now: number }) {
+  const extend = useSessionExtend()
+  const release = useSessionRelease()
+  const one = useRelease()
   const toast = useToast()
-  const mine = holds(c, me.user)
+  const mine = x.username.toLowerCase() === me.user.username.toLowerCase()
   const manage = mine || me.user.isAdmin
-  const scope = `${c.env} (${c.service?.name})`
-  const error = extend.error ?? release.error
+  const scope = scopeName(env.name, x.names)
+  const error = extend.error ?? release.error ?? one.error
+  const several = x.claims.length > 1
   return (
     <li className="px-3.5 py-3">
-      <div className="flex min-w-0 items-center gap-3">
-        <Avatar username={c.username} ring={canDeploy(c, me.user) ? 'bg-primary' : 'bg-info'} />
+      <div className="flex min-w-0 items-start gap-3">
+        <Avatar username={x.username} ring={sessionCanDeploy(x, me.user) ? 'bg-primary' : 'bg-info'} />
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-baseline gap-2">
-            <Truncate text={c.service?.name ?? '—'} className="font-medium" />
-            <Truncate text={`@${c.username}`} className="text-sm text-base-content/60" />
+            <Truncate text={`@${x.username}`} className="font-medium" />
+            <span className="shrink-0 text-xs text-base-content/50">
+              {several ? `${x.claims.length} service` : '1 service'}
+              {x.source === 'ci' ? ' · via CI' : ''}
+            </span>
           </div>
-          <div className="flex min-w-0 items-center gap-1.5 text-xs text-base-content/55">
+          <ul className="mt-1.5 flex flex-wrap gap-1.5" aria-label={`Service milik @${x.username}`}>
+            {x.claims.map((c) => (
+              <li
+                key={c.id}
+                className="flex max-w-full items-center gap-1 rounded-full border border-base-content/10 bg-base-100 py-0.5 pr-1 pl-2.5 text-[13px]"
+              >
+                <Truncate text={c.service?.name ?? '—'} className="font-medium" />
+                {manage && several ? (
+                  <button
+                    className="grid size-5 shrink-0 place-items-center rounded-full text-base-content/40 hover:bg-error/10 hover:text-error"
+                    title={`Lepas ${c.service?.name} saja`}
+                    aria-label={`Lepas ${c.service?.name} saja`}
+                    disabled={one.isPending}
+                    onClick={() => {
+                      const what = `${env.name} (${c.service?.name})`
+                      if (confirm(mine ? `Lepas ${what} saja?` : `Lepas paksa ${what} milik @${x.username}?`))
+                        one.mutate({ id: c.id }, { onSuccess: () => toast(`${what} dilepas`) })
+                    }}
+                  >
+                    <XIcon width={11} height={11} />
+                  </button>
+                ) : (
+                  <span className="w-1" />
+                )}
+              </li>
+            ))}
+          </ul>
+          <div className="mt-1.5 flex min-w-0 items-center gap-1.5 text-xs text-base-content/55">
             <BranchIcon width={12} height={12} className="shrink-0" />
-            <Truncate text={c.branch || '—'} className="font-mono" />
-            {c.members.length > 0 && <span className="shrink-0">· +{c.members.length} tim</span>}
+            <Truncate text={x.branches.join(', ') || '—'} className="font-mono" />
+            {x.members.length > 0 && <span className="shrink-0">· +{x.members.length} tim</span>}
           </div>
         </div>
         <span
-          className={`tabular shrink-0 text-sm ${isExpiring(c, now) ? 'font-medium text-warning' : 'text-base-content/65'}`}
-          title={c.expiresAt ? `Dilepas otomatis pukul ${clock(c.expiresAt)}` : 'Tanpa batas waktu'}
+          className={`tabular shrink-0 text-sm ${sessionExpiring(x, now) ? 'font-medium text-warning' : 'text-base-content/65'}`}
+          title={x.expiresAt ? `Dilepas otomatis pukul ${clock(x.expiresAt)}` : 'Tanpa batas waktu'}
         >
-          {c.expiresAt ? formatDuration(remaining(c.expiresAt, now)) : '∞ tanpa batas'}
+          {x.expiresAt ? formatDuration(remaining(x.expiresAt, now)) : '∞ tanpa batas'}
         </span>
       </div>
       {manage && (
         <div className="mt-2.5 flex gap-2 pl-[3.25rem]">
-          {c.expiresAt !== null && (
+          {x.timed && (
             <button
               className="btn btn-sm h-8 border-base-300 bg-base-100 font-medium hover:border-base-content/30 hover:bg-base-200"
               disabled={extend.isPending}
               onClick={() =>
-                extend.mutate({ id: c.id, durationMinutes: 60 }, { onSuccess: (r) => toast(`${scope} diperpanjang sampai ${clock(r.expiresAt!)}`) })
+                extend.mutate(
+                  { name: env.name, holder: x.username, durationMinutes: 60 },
+                  { onSuccess: (r) => toast(`${scope} diperpanjang sampai ${clock(r[0].expiresAt!)}`) },
+                )
               }
             >
-              <PlusIcon width={14} height={14} /> 1 jam
+              <PlusIcon width={14} height={14} /> 1 jam{several ? ' semua' : ''}
             </button>
           )}
           <button
             className="btn btn-sm h-8 border-error/25 bg-base-100 text-error hover:border-error/50"
             disabled={release.isPending}
             onClick={() => {
-              if (confirm(mine ? `Lepas ${scope}?` : `Lepas paksa ${scope} milik @${c.username}?`))
-                release.mutate({ id: c.id }, { onSuccess: () => toast(`${scope} dilepas`) })
+              if (confirm(mine ? `Lepas ${scope}?` : `Lepas paksa ${scope} milik @${x.username}? Tindakan ini tercatat di audit log.`))
+                release.mutate({ name: env.name, holder: x.username }, { onSuccess: () => toast(`${scope} dilepas`) })
             }}
           >
             {mine ? 'Lepas' : 'Lepas paksa'}
+            {several ? ' semua' : ''}
           </button>
         </div>
       )}
@@ -360,6 +426,153 @@ function HeroActions({ env, canManage, mine, onClaim, me }: { env: Environment; 
       )}
       {error && <p className="text-sm text-error">{error.message}</p>}
     </div>
+  )
+}
+
+// ---------------------------------------------------------------- versions
+
+/**
+ * What runs where: per service, the last successful deploy into this env, and whether someone
+ * holds it. FE devs check here that the BE services they depend on run the branch they expect.
+ */
+function Versions({ env, now }: { env: Environment; now: number }) {
+  const services = useServices(env.group)
+  const whole = wholeClaim(env)
+  const deployed = new Set(env.running.map((r) => r.project))
+  const idle = (services.data ?? []).filter((s) => !deployed.has(s.project))
+  const dirty = env.running.filter((r) => r.dirty).length
+  const holderOf = (project: string) =>
+    whole ?? env.claims.find((c) => !c.wholeEnv && c.service?.project === project) ?? null
+
+  if (env.running.length === 0 && idle.length === 0) return null
+
+  return (
+    <section
+      id="versi"
+      aria-labelledby="versi-h"
+      className="enter surface scroll-mt-24 overflow-hidden"
+      style={{ '--i': 4 } as CSSProperties}
+    >
+      <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2 px-5 pt-5 pb-3 sm:px-6">
+        <div className="min-w-0">
+          <h2 id="versi-h" className="flex items-center gap-2 text-base font-semibold">
+            <LayersIcon width={17} height={17} /> Versi yang jalan
+          </h2>
+          <p className="mt-0.5 text-sm text-base-content/55">
+            Deploy sukses terakhir per service. Cek di sini sebelum testing yang bergantung pada service lain.
+          </p>
+        </div>
+        {dirty > 0 && (
+          <p className="flex items-center gap-1.5 text-sm text-warning">
+            <AlertCircleIcon width={15} height={15} />
+            {dirty} service masih di branch fitur tanpa pemegang
+          </p>
+        )}
+      </div>
+
+      <div
+        role="table"
+        aria-labelledby="versi-h"
+        className="border-t border-base-content/8 text-sm [--cols:minmax(0,1.1fr)_minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,1.1fr)]"
+      >
+        <div
+          role="row"
+          className="hidden grid-cols-[var(--cols)] gap-4 bg-base-content/[0.025] px-6 py-2 text-[13px] text-base-content/55 md:grid"
+        >
+          <span role="columnheader">Service</span>
+          <span role="columnheader">Branch · commit</span>
+          <span role="columnheader">Deploy</span>
+          <span role="columnheader">Status</span>
+        </div>
+        <ul className="divide-y divide-base-content/8">
+          {env.running.map((r) => (
+            <VersionRow key={r.project} run={r} holder={holderOf(r.project)} now={now} />
+          ))}
+          {idle.map((sv) => (
+            <li
+              key={sv.id}
+              role="row"
+              className="grid grid-cols-1 gap-1 px-5 py-3 text-base-content/50 sm:px-6 md:grid-cols-[var(--cols)] md:items-center md:gap-4"
+            >
+              <span role="cell" className="min-w-0">
+                <Truncate text={sv.name} className="font-medium text-base-content/70" />
+                <Truncate text={sv.project} className="font-mono text-xs" />
+              </span>
+              <span role="cell" className="md:col-span-2">
+                Belum pernah di-deploy ke {env.name}
+              </span>
+              <span role="cell">{holderOf(sv.project) ? <Holder claim={holderOf(sv.project)!} /> : '—'}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </section>
+  )
+}
+
+function Holder({ claim }: { claim: Claim }) {
+  return (
+    <span className="flex min-w-0 items-center gap-1.5">
+      <Avatar username={claim.username} size="xs" />
+      <Truncate text={`@${claim.username}${claim.wholeEnv ? ' · seluruh env' : ''}`} className="text-base-content/80" />
+    </span>
+  )
+}
+
+function VersionRow({ run: r, holder, now }: { run: Running; holder: Claim | null; now: number }) {
+  const d = r.deploy
+  const sha = d.sha.slice(0, 8)
+  return (
+    <li
+      role="row"
+      className={`grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-1 px-5 py-3 sm:px-6 md:grid-cols-[var(--cols)] md:items-center md:gap-4 ${
+        r.dirty ? 'bg-warning/[0.06]' : ''
+      }`}
+    >
+      <span role="cell" className="min-w-0">
+        <Truncate text={r.name} className="font-medium" />
+        <Truncate text={r.project} className="font-mono text-xs text-base-content/50" />
+      </span>
+      <span role="cell" className="col-start-1 flex min-w-0 items-center gap-1.5 md:col-start-auto">
+        <BranchIcon width={13} height={13} className={`shrink-0 ${r.featureBranch ? 'text-info' : 'text-base-content/40'}`} />
+        <Truncate text={d.ref || '—'} className="font-mono text-[13px]" />
+        {sha &&
+          (d.pipelineUrl ? (
+            <a
+              href={d.pipelineUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="shrink-0 font-mono text-xs text-base-content/45 hover:text-primary hover:underline"
+              title="Buka pipeline"
+            >
+              {sha}
+            </a>
+          ) : (
+            <span className="shrink-0 font-mono text-xs text-base-content/45">{sha}</span>
+          ))}
+      </span>
+      <span role="cell" className="col-start-1 min-w-0 text-xs text-base-content/55 md:col-start-auto md:text-sm">
+        <Truncate text={`@${d.username} · ${ago(d.deployedAt, now)}${d.forced ? ' · force' : ''}`} />
+      </span>
+      <span role="cell" className="col-start-2 row-span-3 row-start-1 min-w-0 self-center md:col-start-auto md:row-span-1 md:row-start-auto">
+        {holder ? (
+          <Holder claim={holder} />
+        ) : r.dirty ? (
+          <span
+            className="flex items-center gap-1.5 text-warning"
+            title="Claim-nya sudah selesai, tapi service ini belum di-deploy ulang dari branch utama."
+          >
+            <AlertCircleIcon width={14} height={14} className="shrink-0" />
+            <Truncate text="Belum dikembalikan" />
+          </span>
+        ) : (
+          <span className="flex items-center gap-1.5 text-base-content/55">
+            <span className="size-1.5 shrink-0 rounded-full bg-success" aria-hidden />
+            Bebas
+          </span>
+        )}
+      </span>
+    </li>
   )
 }
 
@@ -678,20 +891,21 @@ function InfoPanel({ env }: { env: Environment }) {
 }
 
 function MembersPanel({ env, me }: { env: Environment; me: Me }) {
-  // The claims whose team the viewer can edit: their own, or every claim for an admin.
-  const editable = env.claims.filter((c) => holds(c, me.user) || me.user.isAdmin)
-  const [pick, setPick] = useState<number | null>(null)
-  const claim = editable.find((c) => c.id === pick) ?? editable[0] ?? wholeClaim(env) ?? env.claims[0]
-  const canEdit = !!claim && editable.some((c) => c.id === claim.id)
-  const update = useUpdateMembers()
+  // One team per person's session: the viewer's own, or every one for an admin.
+  const all = sessions(env.claims)
+  const editable = all.filter((x) => x.username.toLowerCase() === me.user.username.toLowerCase() || me.user.isAdmin)
+  const [pick, setPick] = useState<string | null>(null)
+  const session = editable.find((x) => x.username === pick) ?? editable[0] ?? all[0]
+  const canEdit = !!session && editable.includes(session)
+  const update = useSessionMembers()
   const toast = useToast()
-  const members = claim?.members ?? []
+  const members = session?.members ?? []
 
   function save(next: string[]) {
     const added = next.filter((u) => !members.includes(u))
     const removed = members.filter((u) => !next.includes(u))
     update.mutate(
-      { id: claim!.id, members: next },
+      { name: env.name, holder: session!.username, members: next },
       { onSuccess: () => toast(added.length ? `@${added.join(', @')} ditambahkan` : `@${removed.join(', @')} dihapus dari tim`) },
     )
   }
@@ -702,25 +916,27 @@ function MembersPanel({ env, me }: { env: Environment; me: Me }) {
         <UsersIcon width={17} height={17} /> Anggota tim
       </h2>
       <p className="mt-1 text-sm text-base-content/55">
-        {claim
-          ? `Selain @${claim.username}, mereka juga boleh deploy ke ${claim.wholeEnv ? 'env ini' : claim.service?.name}.`
+        {session
+          ? `Selain @${session.username}, mereka juga boleh deploy ke ${
+              session.names.includes('seluruh env') ? 'env ini' : session.names.join(', ')
+            }.`
           : 'Anggota bisa ditambahkan saat env di-claim.'}
       </p>
 
       {editable.length > 1 && (
-        <select className="select select-sm mt-3 w-full" value={claim?.id} onChange={(e) => setPick(Number(e.target.value))} aria-label="Claim">
-          {editable.map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.wholeEnv ? 'Seluruh env' : c.service?.name} · @{c.username}
+        <select className="select select-sm mt-3 w-full" value={session?.username} onChange={(e) => setPick(e.target.value)} aria-label="Claim">
+          {editable.map((x) => (
+            <option key={x.username} value={x.username}>
+              @{x.username} · {x.names.join(', ')}
             </option>
           ))}
         </select>
       )}
 
-      {claim && (
+      {session && (
         <div className="mt-4">
           {canEdit ? (
-            <PeoplePicker key={claim.id} value={members} onChange={save} exclude={[claim.username]} placeholder="Tambah anggota dari GitLab" />
+            <PeoplePicker key={session.username} value={members} onChange={save} exclude={[session.username]} placeholder="Tambah anggota dari GitLab" />
           ) : members.length > 0 ? (
             <ul className="flex flex-wrap gap-2">
               {members.map((m) => (

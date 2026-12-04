@@ -75,6 +75,21 @@ type Environment struct {
 	// Open claims: at most one whole-env claim, or any number of claims on different services.
 	Claims         []Claim     `json:"claims"`
 	LastDeployment *Deployment `json:"lastDeployment"`
+	// Running is what each service in the env is running: its last successful deploy.
+	Running []Running `json:"running"`
+}
+
+// Running is the version of one service (GitLab project) deployed in an env.
+type Running struct {
+	Service *ServiceRef `json:"service"` // nil when the project is not a registered service
+	Project string      `json:"project"`
+	Name    string      `json:"name"`
+	Deploy  Deployment  `json:"deploy"`
+	// FeatureBranch: the ref is not a base branch (main, develop, ...) or a release tag.
+	FeatureBranch bool `json:"featureBranch"`
+	// Dirty: still on a feature branch while nobody holds the service any more, so the next
+	// person gets someone else's leftover code.
+	Dirty bool `json:"dirty"`
 }
 
 type History struct {
@@ -102,6 +117,21 @@ func errInvalid(format string, a ...any) *Error {
 
 func errForbidden(format string, a ...any) *Error {
 	return &Error{Status: http.StatusForbidden, Code: "forbidden", Message: fmt.Sprintf(format, a...)}
+}
+
+// ScopeOf describes several claims in one env: "dev-003 (payment-svc, cart-svc)".
+func ScopeOf(env string, claims []Claim) string {
+	var names []string
+	for _, c := range claims {
+		if c.WholeEnv || c.Service == nil {
+			return env
+		}
+		names = append(names, c.Service.Name)
+	}
+	if len(names) == 0 {
+		return env
+	}
+	return env + " (" + strings.Join(names, ", ") + ")"
 }
 
 // Scope is "dev-003" for a whole-env claim, or "dev-003 (payment-svc)" for a service claim.

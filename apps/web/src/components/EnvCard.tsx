@@ -1,13 +1,24 @@
 import { useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { useExtend, useRelease } from '../api/queries'
+import { useExtend, useRelease, useSessionExtend, useSessionRelease } from '../api/queries'
 import type { Environment, User } from '../api/types'
 import { ago, clock, formatDuration, formatShort, remaining } from '../lib/time'
 import { Avatar } from './Avatar'
 import { Topo, Watermark } from './CardOrnaments'
 import { useChanged } from '../lib/motion'
-import { BranchIcon, ClockIcon, ExternalIcon, LockIcon, PlusIcon, RocketIcon, ServerIcon, UnlockIcon, UsersIcon } from './icons'
-import { canDeploy, envStatus, holds, isExpiring, serviceClaims, STATUS, wholeClaim } from './status'
+import { AlertIcon, BranchIcon, ClockIcon, ExternalIcon, LockIcon, PlusIcon, RocketIcon, ServerIcon, UnlockIcon, UsersIcon } from './icons'
+import {
+  dirtyServices,
+  envStatus,
+  holds,
+  scopeName as scopeOf,
+  serviceClaims,
+  sessionCanDeploy,
+  sessionExpiring,
+  sessions,
+  STATUS,
+  wholeClaim,
+} from './status'
 import { useToast } from './Toast'
 import { StatusLabel } from './StatusLabel'
 import { Truncate } from './Truncate'
@@ -35,9 +46,14 @@ export function EnvCard({ env, me, now, onClaim }: Props) {
   const release = useRelease()
   const claim = wholeClaim(env)
   const services = serviceClaims(env)
+  const held = sessions(services)
+  const mySession = held.find((x) => x.username.toLowerCase() === me.username.toLowerCase())
+  const sExtend = useSessionExtend()
+  const sRelease = useSessionRelease()
+  const dirty = claim ? [] : dirtyServices(env)
   const mine = !!claim && holds(claim, me)
   const canManage = !!claim && (mine || me.isAdmin)
-  const error = extend.error ?? release.error
+  const error = extend.error ?? release.error ?? sExtend.error ?? sRelease.error
   const indefinite = !!claim && claim.expiresAt === null
   const label =
     status === 'mine' && claim && !mine ? 'Timmu' : status === 'mine' && !claim ? 'Service-mu' : undefined
@@ -141,29 +157,32 @@ export function EnvCard({ env, me, now, onClaim }: Props) {
             </>
           ) : services.length > 0 ? (
             <>
-              <p className="text-xs font-medium text-base-content/55">
-                {services.length} service dipakai · service lain masih bisa di-claim
+              <p className="grow-0 text-xs font-medium text-base-content/55">
+                {services.length} service dipakai{held.length > 1 ? ` oleh ${held.length} orang` : ''} · service lain masih bisa di-claim
               </p>
               <ul className="space-y-2">
-                {services.slice(0, 3).map((c) => (
-                  <li key={c.id} className="flex min-w-0 items-center gap-2.5 text-sm">
-                    <Avatar username={c.username} size="sm" ring={canDeploy(c, me) ? 'bg-primary' : undefined} />
+                {held.slice(0, 3).map((x) => (
+                  <li key={x.username} className="flex min-w-0 items-center gap-2.5 text-sm">
+                    <Avatar username={x.username} size="sm" ring={sessionCanDeploy(x, me) ? 'bg-primary' : undefined} />
                     <div className="min-w-0 flex-1">
-                      <Truncate text={c.service?.name ?? '—'} className="font-medium" />
-                      <Truncate text={`@${c.username}${c.branch ? ` · ${c.branch}` : ''}`} className="text-xs text-base-content/55" />
+                      <Truncate text={x.names.join(', ')} className="font-medium" />
+                      <Truncate
+                        text={`@${x.username}${x.branches.length ? ` · ${x.branches.join(', ')}` : ''}`}
+                        className="text-xs text-base-content/55"
+                      />
                     </div>
                     <span
-                      className={`tabular shrink-0 text-xs ${isExpiring(c, now) ? 'font-medium text-warning' : 'text-base-content/55'}`}
-                      title={c.expiresAt ? `s/d ${clock(c.expiresAt)}` : 'tanpa batas waktu'}
+                      className={`tabular shrink-0 text-xs ${sessionExpiring(x, now) ? 'font-medium text-warning' : 'text-base-content/55'}`}
+                      title={x.expiresAt ? `s/d ${clock(x.expiresAt)}` : 'tanpa batas waktu'}
                     >
-                      {c.expiresAt ? formatShort(remaining(c.expiresAt, now)) : '∞'}
+                      {x.expiresAt ? formatShort(remaining(x.expiresAt, now)) : '∞'}
                     </span>
                   </li>
                 ))}
               </ul>
-              {services.length > 3 && (
+              {held.length > 3 && (
                 <Link to={`/env/${env.name}`} className="text-xs text-primary hover:underline">
-                  +{services.length - 3} service lainnya
+                  +{held.length - 3} orang lainnya
                 </Link>
               )}
             </>
@@ -198,11 +217,66 @@ export function EnvCard({ env, me, now, onClaim }: Props) {
             <span>Belum ada deploy</span>
           )}
         </div>
+        {dirty.length > 0 && (
+          <Link
+            to={`/env/${env.name}#versi`}
+            className="mt-1.5 flex min-w-0 items-center gap-2 text-xs text-warning hover:underline"
+            title={dirty.map((r) => `${r.name}: ${r.deploy.ref}`).join('\n')}
+          >
+            <AlertIcon width={14} height={14} className="shrink-0" />
+            <Truncate
+              text={
+                dirty.length === 1
+                  ? `${dirty[0].name} masih di ${dirty[0].deploy.ref}`
+                  : `${dirty.length} service masih di branch fitur`
+              }
+            />
+          </Link>
+        )}
 
         {error && <p className="mt-3 text-sm text-error">{error.message}</p>}
 
         <div className="mt-4 flex items-center gap-2">
-          {!claim && env.active && (
+          {!claim && env.active && mySession && (
+            <>
+              {mySession.timed && (
+                <button
+                  className="btn h-11 flex-1 whitespace-nowrap px-3 border-base-300 bg-base-100 font-medium hover:border-base-content/30 hover:bg-base-200"
+                  disabled={sExtend.isPending}
+                  onClick={() =>
+                    sExtend.mutate(
+                      { name: env.name, durationMinutes: 60 },
+                      { onSuccess: (cs) => toast(`${scopeOf(env.name, mySession.names)} diperpanjang sampai ${clock(cs[0].expiresAt!)}`) },
+                    )
+                  }
+                >
+                  {sExtend.isPending ? <span className="loading loading-spinner loading-xs" /> : <PlusIcon width={16} height={16} className="btn-nudge" />}
+                  1 jam
+                </button>
+              )}
+              <button
+                className="btn h-11 flex-1 whitespace-nowrap px-3 border-error/25 bg-base-100 text-error hover:border-error/50 hover:bg-[color-mix(in_oklch,var(--color-error)_8%,var(--color-base-100))]"
+                disabled={sRelease.isPending}
+                onClick={() => {
+                  const what = scopeOf(env.name, mySession.names)
+                  if (confirm(`Lepas ${what}?`))
+                    sRelease.mutate({ name: env.name, holder: me.username }, { onSuccess: () => toast(`${what} dilepas`) })
+                }}
+              >
+                {sRelease.isPending && <span className="loading loading-spinner loading-xs" />}
+                Lepas{mySession.claims.length > 1 ? ` ${mySession.claims.length}` : ''}
+              </button>
+              <button
+                className="btn btn-square h-11 w-11 shrink-0 border-base-300 bg-base-100 hover:border-base-content/30 hover:bg-base-200"
+                onClick={() => onClaim(env)}
+                title="Claim service lain"
+                aria-label={`Claim service lain di ${env.name}`}
+              >
+                <PlusIcon width={17} height={17} className="btn-nudge" />
+              </button>
+            </>
+          )}
+          {!claim && env.active && !mySession && (
             <button
               className={`btn h-11 flex-1 text-[15px] ${services.length ? 'border-base-300 bg-base-100 hover:border-base-content/30 hover:bg-base-200' : 'btn-primary'}`}
               onClick={() => onClaim(env)}

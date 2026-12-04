@@ -52,6 +52,7 @@ func run() error {
 		ReminderBefore:     cfg.ReminderBefore,
 		AllowIndefinite:    cfg.AllowIndefinite,
 		IndefiniteReminder: cfg.IndefiniteReminder,
+		BaseBranches:       cfg.BaseBranches,
 	}, notify.NewTeams(cfg.PublicURL), cfg.TeamsWebhookURL)
 	go svc.RunSweeper(ctx, time.Minute)
 

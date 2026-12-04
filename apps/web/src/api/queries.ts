@@ -76,9 +76,9 @@ export function useHistory(name: string) {
   })
 }
 
-/** Drops a claim from every cached environment, so a release shows at once. */
-function dropClaim(qc: ReturnType<typeof useQueryClient>, claimId: number) {
-  const strip = (e: Environment) => ({ ...e, claims: e.claims.filter((c) => c.id !== claimId) })
+/** Drops claims from every cached environment, so a release shows at once. */
+function dropClaim(qc: ReturnType<typeof useQueryClient>, drop: (c: Claim) => boolean) {
+  const strip = (e: Environment) => ({ ...e, claims: e.claims.filter((c) => !drop(c)) })
   qc.setQueriesData<Environment[]>({ queryKey: keys.envsAll }, (old) => old?.map(strip))
   qc.setQueriesData<Environment>({ queryKey: ['environment'] }, (old) =>
     old && 'claims' in old ? strip(old) : old,
@@ -87,7 +87,7 @@ function dropClaim(qc: ReturnType<typeof useQueryClient>, claimId: number) {
 
 function useClaimMutation<TVars, TResult>(
   fn: (vars: TVars) => Promise<TResult>,
-  optimisticDrop?: (vars: TVars) => number,
+  optimisticDrop?: (vars: TVars) => (c: Claim) => boolean,
 ) {
   const qc = useQueryClient()
   return useMutation({
@@ -111,7 +111,30 @@ function useClaimMutation<TVars, TResult>(
 
 export function useClaim() {
   return useClaimMutation(({ name, ...body }: ClaimRequest & { name: string }) =>
-    post<Claim>(`/api/environments/${encodeURIComponent(name)}/claim`, body),
+    post<Claim[]>(`/api/environments/${encodeURIComponent(name)}/claim`, body),
+  )
+}
+
+/** Session actions: everything `holder` (default: me) holds in env `name`, all at once. */
+const sessionUrl = (name: string, action: string) => `/api/environments/${encodeURIComponent(name)}/session/${action}`
+
+export function useSessionExtend() {
+  return useClaimMutation(({ name, holder, durationMinutes }: { name: string; holder?: string; durationMinutes: number }) =>
+    post<Claim[]>(sessionUrl(name, 'extend'), { holder, durationMinutes }),
+  )
+}
+
+export function useSessionRelease() {
+  return useClaimMutation(
+    ({ name, holder }: { name: string; holder: string }) => post<Claim[]>(sessionUrl(name, 'release'), { holder }),
+    ({ name, holder }) =>
+      (c) => c.env === name && c.username.toLowerCase() === holder.toLowerCase(),
+  )
+}
+
+export function useSessionMembers() {
+  return useClaimMutation(({ name, holder, members }: { name: string; holder?: string; members: string[] }) =>
+    put<Claim[]>(sessionUrl(name, 'members'), { holder, members }),
   )
 }
 
@@ -124,7 +147,7 @@ export function useExtend() {
 export function useRelease() {
   return useClaimMutation(
     ({ id }: { id: number }) => post<Claim>(`/api/claims/${id}/release`),
-    ({ id }) => id,
+    ({ id }) => (c) => c.id === id,
   )
 }
 

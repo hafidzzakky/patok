@@ -112,10 +112,7 @@ func describe(ev patok.Event) (title, color string, facts []map[string]string) {
 		return ev.Claim.Branch
 	}
 	// "dev-003" for a whole-env claim, "dev-003 (payment-svc)" for a service claim.
-	scope := ev.Env
-	if ev.Claim != nil {
-		scope = ev.Claim.Scope(ev.Env)
-	}
+	scope := ev.Scope()
 	switch ev.Kind {
 	case patok.EventClaimed:
 		facts := []map[string]string{fact("Branch", branch()), fact("Sampai", until())}
