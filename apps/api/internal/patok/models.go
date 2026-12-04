@@ -63,6 +63,7 @@ type Claim struct {
 	Username      string      `json:"username"`
 	Branch        string      `json:"branch"`
 	Purpose       string      `json:"purpose"`
+	Ticket        string      `json:"ticket"`
 	Source        string      `json:"source"`
 	Members       []string    `json:"members"` // other usernames allowed to deploy while held
 	StartedAt     time.Time   `json:"startedAt"`

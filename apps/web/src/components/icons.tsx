@@ -166,6 +166,19 @@ export const LinkIcon = (p: P) => (
     <path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7" />
   </svg>
 )
+export const TicketIcon = (p: P) => (
+  <svg {...base(p)}>
+    <rect x="5" y="4" width="14" height="17" rx="2" />
+    <path d="M9 4V3h6v1" />
+    <path d="m9 12.5 2 2 4-4" />
+  </svg>
+)
+export const PencilIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M4 20h4L19 9l-4-4L4 16v4Z" />
+    <path d="m13.5 6.5 4 4" />
+  </svg>
+)
 export const LayersIcon = (p: P) => (
   <svg {...base(p)}>
     <path d="m12 3 9 5-9 5-9-5 9-5Z" />

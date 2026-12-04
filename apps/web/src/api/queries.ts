@@ -141,6 +141,12 @@ export function useSessionMembers() {
   )
 }
 
+export function useSessionTicket() {
+  return useClaimMutation(({ name, holder, ticket }: { name: string; holder?: string; ticket: string }) =>
+    put<Claim[]>(sessionUrl(name, 'ticket'), { holder, ticket }),
+  )
+}
+
 export function useExtend() {
   return useClaimMutation(({ id, durationMinutes }: { id: number; durationMinutes: number }) =>
     post<Claim>(`/api/claims/${id}/extend`, { durationMinutes }),

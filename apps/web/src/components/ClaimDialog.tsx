@@ -3,12 +3,13 @@ import { useClaim, useEnvironment, useServices } from '../api/queries'
 import type { AppService, Environment, Policy, ServiceKind, User } from '../api/types'
 import { clock, formatDuration } from '../lib/time'
 import { Avatar } from './Avatar'
-import { AlertIcon, BranchIcon, ClockIcon, InfinityIcon, LinkIcon, LockIcon, ServerIcon, UsersIcon } from './icons'
+import { AlertIcon, BranchIcon, ClockIcon, InfinityIcon, LinkIcon, LockIcon, ServerIcon, TicketIcon, UsersIcon } from './icons'
 import { BranchCombobox, PeoplePicker } from './Pickers'
 import { KIND_LABEL } from './KindBadge'
 import { QueueButton } from './QueueButton'
 import { Segmented } from './Segmented'
 import { canDeploy, scopeName, serviceClaims, sessions, wholeClaim } from './status'
+import { ticketError, ticketInfo } from './Ticket'
 import { useToast } from './Toast'
 import { Truncate } from './Truncate'
 
@@ -52,6 +53,7 @@ export function ClaimDialog({ env: opened, me, policy, onClose }: Props) {
   const [minutes, setMinutes] = useState(policy.defaultClaimMinutes)
   const [branch, setBranch] = useState('')
   const [purpose, setPurpose] = useState('')
+  const [ticket, setTicket] = useState('')
   const [members, setMembers] = useState<string[]>([])
 
   useEffect(() => {
@@ -64,6 +66,7 @@ export function ClaimDialog({ env: opened, me, policy, onClose }: Props) {
       setMinutes(policy.defaultClaimMinutes)
       setBranch('')
       setPurpose('')
+      setTicket('')
       setMembers([])
       claim.reset()
       d.showModal()
@@ -98,7 +101,10 @@ export function ClaimDialog({ env: opened, me, policy, onClose }: Props) {
   let untilMs = Date.now() + minutes * 60_000
   if (joining && mySession?.expiresAt) untilMs = Math.max(untilMs, new Date(mySession.expiresAt).getTime())
   const until = new Date(untilMs).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
-  const ready = effectiveScope === 'env' || chosen.length > 0
+  const ticketErr = ticketError(ticket)
+  const ready = (effectiveScope === 'env' || chosen.length > 0) && !ticketErr
+  // Joining my session keeps its ticket unless I type a new one.
+  const sessionTicket = joining ? mySession?.ticket ?? '' : ''
 
   function toggle(id: number) {
     setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]))
@@ -117,6 +123,7 @@ export function ClaimDialog({ env: opened, me, policy, onClose }: Props) {
         ...(indefinite ? { indefinite: true } : { durationMinutes: minutes }),
         branch,
         purpose,
+        ticket: ticket.trim(),
         members,
       },
       {
@@ -318,6 +325,29 @@ export function ClaimDialog({ env: opened, me, policy, onClose }: Props) {
           }
         >
           <BranchCombobox project={branchProject} value={branch} onChange={setBranch} />
+        </Field>
+
+        <Field
+          icon={<TicketIcon width={14} height={14} />}
+          label={<>Tiket <span className="font-normal text-base-content/50">· opsional</span></>}
+          hint={
+            ticketErr ? (
+              <span className="text-error">{ticketErr}</span>
+            ) : sessionTicket && !ticket.trim() ? (
+              <>Ikut tiket sesimu: <span className="font-medium">{ticketInfo(sessionTicket).label}</span>. Isi untuk menggantinya.</>
+            ) : (
+              <>Di Planner: buka task → <span className="font-medium">⋯</span> → <span className="font-medium">Salin link ke tugas</span>. Tampil di kartu dan notifikasi Teams.</>
+            )
+          }
+        >
+          <input
+            className={`input w-full ${ticketErr ? 'input-error' : ''}`}
+            value={ticket}
+            onChange={(e) => setTicket(e.target.value)}
+            placeholder="Tempel link task Planner, atau ID seperti MIN-123"
+            inputMode="url"
+            autoComplete="off"
+          />
         </Field>
 
         <Field label={<>Keperluan {indefinite && <span className="text-warning">*</span>}</>}>

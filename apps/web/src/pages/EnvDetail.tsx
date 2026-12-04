@@ -34,6 +34,7 @@ import {
 } from '../components/icons'
 import { KindBadge } from '../components/KindBadge'
 import { QueueButton } from '../components/QueueButton'
+import { TicketField, ticketInfo } from '../components/Ticket'
 import { Segmented } from '../components/Segmented'
 import {
   canDeploy,
@@ -183,6 +184,11 @@ function Hero({ env, me, now, onClaim }: { env: Environment; me: Me; now: number
                     <Truncate text={`${claim.service.name} · ${claim.service.project}`} className="text-base-content/80" />
                   </div>
                 )}
+                {(claim.ticket || canManage) && (
+                  <div className="flex min-w-0 items-center">
+                    <TicketField env={env.name} holder={claim.username} ticket={claim.ticket} canEdit={canManage} />
+                  </div>
+                )}
                 {claim.purpose && <Truncate text={claim.purpose} lines={2} as="p" className="max-w-prose text-base-content/75" />}
                 {claim.members.length > 0 && (
                   <div className="flex items-center gap-2 pt-1">
@@ -321,6 +327,11 @@ function SessionRow({ env, session: x, me, now }: { env: Environment; session: S
             <Truncate text={x.branches.join(', ') || '—'} className="font-mono" />
             {x.members.length > 0 && <span className="shrink-0">· +{x.members.length} tim</span>}
           </div>
+          {(x.ticket || manage) && (
+            <div className="mt-1.5 flex min-w-0">
+              <TicketField env={env.name} holder={x.username} ticket={x.ticket} canEdit={manage} />
+            </div>
+          )}
         </div>
         <span
           className={`tabular shrink-0 text-sm ${sessionExpiring(x, now) ? 'font-medium text-warning' : 'text-base-content/65'}`}
@@ -693,7 +704,7 @@ function deployEvent(d: Deployment): Event {
 function claimEvents(c: Claim): Event[] {
   const planned =
     c.expiresAt === null ? 'tanpa batas' : formatDuration((new Date(c.expiresAt).getTime() - new Date(c.startedAt).getTime()) / 60_000)
-  const detail = [c.branch, c.purpose, c.members.length ? `tim: @${c.members.join(', @')}` : ''].filter(Boolean).join(' · ')
+  const detail = [c.branch, c.ticket ? ticketInfo(c.ticket).label : '', c.purpose, c.members.length ? `tim: @${c.members.join(', @')}` : ''].filter(Boolean).join(' · ')
   const out: Event[] = [
     {
       key: `c${c.id}`,

@@ -62,6 +62,7 @@ func (t *Teams) Notify(ctx context.Context, webhookURL string, ev patok.Event) {
 
 func (t *Teams) message(ev patok.Event) map[string]any {
 	title, color, facts := describe(ev)
+	_, ticketURL := ticketOf(ev)
 
 	body := []any{
 		map[string]any{"type": "TextBlock", "text": title, "weight": "Bolder", "size": "Medium", "wrap": true, "color": color},
@@ -74,6 +75,13 @@ func (t *Teams) message(ev patok.Event) map[string]any {
 	}
 	if ev.PipelineURL != "" {
 		actions = append(actions, map[string]any{"type": "Action.OpenUrl", "title": "Lihat pipeline", "url": ev.PipelineURL})
+	}
+	if ticketURL != "" {
+		title := "Buka tiket"
+		if patok.IsPlannerURL(ticketURL) {
+			title = "Buka task Planner"
+		}
+		actions = append(actions, map[string]any{"type": "Action.OpenUrl", "title": title, "url": ticketURL})
 	}
 	if ev.LinkURL != "" {
 		actions = append(actions, map[string]any{"type": "Action.OpenUrl", "title": ev.LinkTitle, "url": ev.LinkURL})
@@ -94,11 +102,31 @@ func (t *Teams) message(ev patok.Event) map[string]any {
 	}
 }
 
+// ticketOf returns the claim's ticket for the events that are about one person's work.
+func ticketOf(ev patok.Event) (label, link string) {
+	if ev.Claim == nil || ev.Claim.Ticket == "" {
+		return "", ""
+	}
+	switch ev.Kind {
+	case patok.EventClaimed, patok.EventExpiring, patok.EventStillHeld, patok.EventMerged, patok.EventForced:
+		return patok.TicketLabel(ev.Claim.Ticket)
+	}
+	return "", ""
+}
+
 func fact(title, value string) map[string]string {
 	return map[string]string{"title": title, "value": value}
 }
 
 func describe(ev patok.Event) (title, color string, facts []map[string]string) {
+	title, color, facts = describeEvent(ev)
+	if label, _ := ticketOf(ev); label != "" {
+		facts = append(facts, fact("Tiket", label))
+	}
+	return title, color, facts
+}
+
+func describeEvent(ev patok.Event) (title, color string, facts []map[string]string) {
 	until := func() string {
 		if ev.Claim == nil {
 			return "-"

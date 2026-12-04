@@ -6,8 +6,9 @@ import { ago, clock, formatDuration, formatShort, remaining } from '../lib/time'
 import { Avatar } from './Avatar'
 import { Topo, Watermark } from './CardOrnaments'
 import { useChanged } from '../lib/motion'
-import { AlertIcon, BranchIcon, ClockIcon, ExternalIcon, LockIcon, PlusIcon, RocketIcon, ServerIcon, UnlockIcon, UsersIcon } from './icons'
+import { AlertIcon, BranchIcon, ClockIcon, ExternalIcon, LockIcon, PlusIcon, RocketIcon, ServerIcon, TicketIcon, UnlockIcon, UsersIcon } from './icons'
 import { QueueButton } from './QueueButton'
+import { TicketLink, ticketInfo } from './Ticket'
 import {
   canDeploy,
   dirtyServices,
@@ -153,6 +154,11 @@ export function EnvCard({ env, me, now, onClaim }: Props) {
                   <Truncate text={`@${claim.members.join(', @')}`} className="text-base-content/80" />
                 </Row>
               )}
+              {claim.ticket && (
+                <div className="flex min-w-0">
+                  <TicketLink ticket={claim.ticket} />
+                </div>
+              )}
               {claim.purpose && (
                 <Truncate text={claim.purpose} lines={2} className="mt-0.5 text-sm text-base-content/70" as="p" />
               )}
@@ -173,6 +179,7 @@ export function EnvCard({ env, me, now, onClaim }: Props) {
                         className="text-xs text-base-content/55"
                       />
                     </div>
+                    {x.ticket && <SessionTicket ticket={x.ticket} />}
                     <span
                       className={`tabular shrink-0 text-xs ${sessionExpiring(x, now) ? 'font-medium text-warning' : 'text-base-content/55'}`}
                       title={x.expiresAt ? `s/d ${clock(x.expiresAt)}` : 'tanpa batas waktu'}
@@ -357,5 +364,20 @@ export function EnvCard({ env, me, now, onClaim }: Props) {
         </div>
       </div>
     </article>
+  )
+}
+
+/** Compact ticket link for a session row on the card: just the icon, the label in the tooltip. */
+function SessionTicket({ ticket }: { ticket: string }) {
+  const { label, href } = ticketInfo(ticket)
+  const cls = 'grid size-6 shrink-0 place-items-center rounded-full text-base-content/45'
+  return href ? (
+    <a href={href} target="_blank" rel="noopener noreferrer" title={label} aria-label={`Buka ${label}`} className={`${cls} hover:bg-base-200 hover:text-primary`}>
+      <TicketIcon width={14} height={14} />
+    </a>
+  ) : (
+    <span className={cls} title={label}>
+      <TicketIcon width={14} height={14} />
+    </span>
   )
 }

@@ -860,3 +860,52 @@ func TestReleaseMerged(t *testing.T) {
 		t.Fatalf("second merge event should be a no-op: %d", len(got))
 	}
 }
+
+func TestTicket(t *testing.T) {
+	svc, _, _ := setup(t)
+	ctx := context.Background()
+	pay, _ := svc.CreateService(ctx, "lead", patok.ServiceInput{Group: "minerva", Project: "minerva/backend/payment-svc"})
+	cart, _ := svc.CreateService(ctx, "lead", patok.ServiceInput{Group: "minerva", Project: "minerva/backend/cart-svc"})
+	const planner = "https://planner.cloud.microsoft/webui/plan/abc/view/board/task/T1?tid=x"
+
+	for _, bad := range []string{"javascript:alert(1)", "ftp://x/y", "two words", "https://"} {
+		if _, err := svc.Claim(ctx, "andi", "dev-001", patok.ClaimInput{ServiceID: pay.ID, Ticket: bad}); code(err) != "invalid" {
+			t.Fatalf("ticket %q: want invalid, got %v", bad, err)
+		}
+	}
+	c, err := svc.Claim(ctx, "andi", "dev-001", patok.ClaimInput{ServiceID: pay.ID, Ticket: " " + planner + " "})
+	if err != nil || c.Ticket != planner {
+		t.Fatalf("claim with ticket: %+v %v", c, err)
+	}
+	// A CI auto-claim joining the session inherits the ticket.
+	if _, err := svc.CICheck(ctx, patok.CICheckInput{Env: "dev-001", User: "andi", Ref: "feat/x", Project: cart.Project},
+		func(string) bool { return false }); err != nil {
+		t.Fatal(err)
+	}
+	e, _ := svc.GetEnvironment(ctx, "dev-001")
+	if len(e.Claims) != 2 || e.Claims[0].Ticket != planner || e.Claims[1].Ticket != planner {
+		t.Fatalf("session should share the ticket: %+v", e.Claims)
+	}
+	// Edit: only the holder (or an admin) can change it, for the whole session.
+	if _, err := svc.UpdateSessionTicket(ctx, "budi", "dev-001", "andi", "MIN-1", false); code(err) != "forbidden" {
+		t.Fatalf("other user: %v", err)
+	}
+	out, err := svc.UpdateSessionTicket(ctx, "andi", "dev-001", "", "MIN-42", false)
+	if err != nil || len(out) != 2 || out[1].Ticket != "MIN-42" {
+		t.Fatalf("update: %+v %v", out, err)
+	}
+	// CI can attach a ticket to a new claim.
+	c2, err := svc.CICheck(ctx, patok.CICheckInput{Env: "dev-002", User: "budi", Ref: "feat/y", Project: cart.Project, Ticket: planner},
+		func(string) bool { return false })
+	if err != nil || c2.Claim.Ticket != planner {
+		t.Fatalf("ci ticket: %+v %v", c2, err)
+	}
+
+	if !patok.IsPlannerURL(planner) || !patok.IsPlannerURL("https://tasks.office.com/t/Home/Task/abc") ||
+		patok.IsPlannerURL("https://jira.example/browse/MIN-1") {
+		t.Fatal("IsPlannerURL")
+	}
+	if l, u := patok.TicketLabel("MIN-42"); l != "MIN-42" || u != "" {
+		t.Fatal("plain id label")
+	}
+}

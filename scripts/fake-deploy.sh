@@ -6,7 +6,8 @@
 #   scripts/fake-deploy.sh dev-001 andi --fail          # deploy that fails
 #   scripts/fake-deploy.sh dev-001 lead --force         # admin force deploy
 #
-# Env: PATOK_URL (default http://localhost:8080), PATOK_TOKEN (default dev-ci-token), REF, PROJECT.
+# Env: PATOK_URL (default http://localhost:8080), PATOK_TOKEN (default dev-ci-token), REF, PROJECT,
+# TICKET (Planner task link sent like $PATOK_TICKET).
 set -euo pipefail
 
 ENV_NAME="${1:?usage: fake-deploy.sh <env> <gitlab-username> [--force] [--fail]}"
@@ -25,10 +26,11 @@ URL="${PATOK_URL:-http://localhost:8080}"
 TOKEN="${PATOK_TOKEN:-dev-ci-token}"
 REF="${REF:-feat/local-test}"
 PROJECT="${PROJECT:-minerva/sample-app}"
+TICKET="${TICKET:-}"
 SHA="$(head -c 6 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 
-json() { printf '{"env":"%s","user":"%s","ref":"%s","sha":"%s","project":"%s","pipelineUrl":"","force":%s%s}' \
-  "$ENV_NAME" "$USER_NAME" "$REF" "$SHA" "$PROJECT" "$FORCE" "${1:-}"; }
+json() { printf '{"env":"%s","user":"%s","ref":"%s","sha":"%s","project":"%s","pipelineUrl":"","force":%s,"ticket":"%s"%s}' \
+  "$ENV_NAME" "$USER_NAME" "$REF" "$SHA" "$PROJECT" "$FORCE" "$TICKET" "${1:-}"; }
 
 echo "\$ before_script (patok check) — $USER_NAME → $ENV_NAME"
 resp="$(curl -sS -w '\n%{http_code}' -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \

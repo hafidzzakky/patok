@@ -106,7 +106,8 @@ func run() error {
 		url2("dev-002", "https://dev-002.example.internal"),
 		// FE locks a whole env.
 		claim("citra", "dev-001", patok.ClaimInput{WholeEnv: true, ServiceID: services["minerva/frontend/web-portal"],
-			Duration: 2 * time.Hour, Branch: "feat/onboarding-v2", Purpose: "UAT dengan PM"}),
+			Duration: 2 * time.Hour, Branch: "feat/onboarding-v2", Purpose: "UAT dengan PM",
+			Ticket: "https://planner.cloud.microsoft/webui/plan/minerva-sprint/view/board/task/onboarding-v2"}),
 		deploy("citra", "dev-001", "feat/onboarding-v2", "minerva/frontend/web-portal", "success"),
 		// Two BE devs share dev-003, each on their own service.
 		claim("budi", "dev-003", patok.ClaimInput{ServiceID: services["minerva/backend/cart-svc"],
@@ -116,7 +117,8 @@ func run() error {
 		// A BE feature across two services: one claim, one session.
 		claimMany("dimas", "dev-003", patok.ClaimInput{
 			ServiceIDs: []int{services["minerva/backend/payment-svc"], services["minerva/backend/order-svc"]},
-			Duration:   20 * time.Minute, Branch: "fix/refund-timeout", Members: []string{"irfan"}}),
+			Duration:   20 * time.Minute, Branch: "fix/refund-timeout", Members: []string{"irfan"},
+			Ticket: "https://tasks.office.com/example.com/Home/Task/refund-timeout"}),
 		deploy("dimas", "dev-003", "fix/refund-timeout", "minerva/backend/payment-svc", "success"),
 		deploy("citra", "dev-003", "main", "minerva/frontend/web-portal", "success"),
 		// dev-002 is free, but payment-svc still runs someone's old feature branch.
@@ -135,7 +137,7 @@ func run() error {
 		claim("lead", "dev-eva-001", patok.ClaimInput{WholeEnv: true, Duration: 8 * time.Hour, Branch: "release/2.14",
 			Purpose: "Regression test sebelum rilis"}),
 		claim("eka", "dev-eva-002", patok.ClaimInput{ServiceID: services["eva/backend/ledger-service"], Indefinite: true,
-			Branch: "feat/eva-ledger", Purpose: "Sprint integrasi ledger EVA", Members: []string{"fajar", "gita"}}),
+			Branch: "feat/eva-ledger", Purpose: "Sprint integrasi ledger EVA", Ticket: "EVA-88", Members: []string{"fajar", "gita"}}),
 		deploy("gita", "dev-eva-002", "feat/eva-ledger", "eva/backend/ledger-service", "success"),
 	}
 	if err := errors.Join(steps...); err != nil {

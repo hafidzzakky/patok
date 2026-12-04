@@ -38,6 +38,8 @@ export interface Session {
   startedAt: string
   source: Claim['source']
   branches: string[]
+  /** The session's ticket ('' when none). */
+  ticket: string
 }
 
 export function sessions(claims: Claim[]): Session[] {
@@ -59,6 +61,7 @@ export function sessions(claims: Claim[]): Session[] {
       startedAt: cs.reduce((m, c) => (c.startedAt < m ? c.startedAt : m), cs[0].startedAt),
       source: cs.every((c) => c.source === 'ci') ? 'ci' : 'web',
       branches: [...new Set(cs.map((c) => c.branch).filter(Boolean))],
+      ticket: cs.find((c) => c.ticket)?.ticket ?? '',
     }
   })
 }
