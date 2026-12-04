@@ -56,6 +56,7 @@ func New(svc *patok.Service, a *auth.Auth, gl *gitlab.Client, db *pgxpool.Pool, 
 	api.Post("/environments/:name/session/extend", s.sessionExtend)
 	api.Post("/environments/:name/session/release", s.sessionRelease)
 	api.Put("/environments/:name/session/members", s.sessionMembers)
+	api.Put("/environments/:name/session/ticket", s.sessionTicket)
 	api.Post("/environments/:name/queue", s.joinQueue)
 	api.Delete("/queue/:id", s.leaveQueue)
 	api.Get("/services", s.listServices)
@@ -176,6 +177,7 @@ type claimBody struct {
 	WholeEnv        bool     `json:"wholeEnv"`
 	Branch          string   `json:"branch"`
 	Purpose         string   `json:"purpose"`
+	Ticket          string   `json:"ticket"`
 	Members         []string `json:"members"`
 }
 
@@ -187,7 +189,7 @@ func (s *Server) claim(c *fiber.Ctx) error {
 	cl, err := s.svc.ClaimMany(c.Context(), auth.CurrentUser(c).Username, c.Params("name"), patok.ClaimInput{
 		Duration: time.Duration(b.DurationMinutes) * time.Minute, Indefinite: b.Indefinite,
 		ServiceID: b.ServiceID, ServiceIDs: b.ServiceIDs, WholeEnv: b.WholeEnv,
-		Branch: b.Branch, Purpose: b.Purpose, Members: b.Members, Source: "web",
+		Branch: b.Branch, Purpose: b.Purpose, Ticket: b.Ticket, Members: b.Members, Source: "web",
 	})
 	if err != nil {
 		return err
@@ -291,6 +293,22 @@ func (s *Server) sessionMembers(c *fiber.Ctx) error {
 	}
 	u := auth.CurrentUser(c)
 	cl, err := s.svc.UpdateSessionMembers(c.Context(), u.Username, c.Params("name"), b.Holder, b.Members, u.IsAdmin)
+	if err != nil {
+		return err
+	}
+	return c.JSON(cl)
+}
+
+func (s *Server) sessionTicket(c *fiber.Ctx) error {
+	var b struct {
+		Holder string `json:"holder"`
+		Ticket string `json:"ticket"`
+	}
+	if err := c.BodyParser(&b); err != nil {
+		return bad("body tidak valid")
+	}
+	u := auth.CurrentUser(c)
+	cl, err := s.svc.UpdateSessionTicket(c.Context(), u.Username, c.Params("name"), b.Holder, b.Ticket, u.IsAdmin)
 	if err != nil {
 		return err
 	}

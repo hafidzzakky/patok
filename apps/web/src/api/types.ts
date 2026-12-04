@@ -56,6 +56,8 @@ export interface Claim {
   username: string
   branch: string
   purpose: string
+  /** Planner task link (or another link / ticket id); shared by the holder's claims in the env. */
+  ticket: string
   source: 'web' | 'ci'
   /** Teammates who may also deploy while this claim is held. */
   members: string[]
@@ -138,6 +140,7 @@ export interface ClaimRequest {
   members?: string[]
   branch?: string
   purpose?: string
+  ticket?: string
 }
 
 export interface EnvironmentInput {
