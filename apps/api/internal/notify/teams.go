@@ -111,6 +111,11 @@ func describe(ev patok.Event) (title, color string, facts []map[string]string) {
 		}
 		return ev.Claim.Branch
 	}
+	// "dev-003" for a whole-env claim, "dev-003 (payment-svc)" for a service claim.
+	scope := ev.Env
+	if ev.Claim != nil {
+		scope = ev.Claim.Scope(ev.Env)
+	}
 	switch ev.Kind {
 	case patok.EventClaimed:
 		facts := []map[string]string{fact("Branch", branch()), fact("Sampai", until())}
@@ -120,18 +125,18 @@ func describe(ev patok.Event) (title, color string, facts []map[string]string) {
 		if ev.Claim != nil && len(ev.Claim.Members) > 0 {
 			facts = append(facts, fact("Anggota", "@"+strings.Join(ev.Claim.Members, ", @")))
 		}
-		return fmt.Sprintf("🔒 %s di-claim oleh @%s", ev.Env, ev.Actor), "Accent", facts
+		return fmt.Sprintf("🔒 %s di-claim oleh @%s", scope, ev.Actor), "Accent", facts
 	case patok.EventReleased:
-		t := fmt.Sprintf("✅ %s sekarang kosong", ev.Env)
+		t := fmt.Sprintf("✅ %s sekarang kosong", scope)
 		if ev.Claim != nil && ev.Claim.Username != ev.Actor {
-			t = fmt.Sprintf("✅ %s dilepas paksa oleh @%s (sebelumnya @%s)", ev.Env, ev.Actor, ev.Claim.Username)
+			t = fmt.Sprintf("✅ %s dilepas paksa oleh @%s (sebelumnya @%s)", scope, ev.Actor, ev.Claim.Username)
 		}
 		return t, "Good", nil
 	case patok.EventExpired:
-		return fmt.Sprintf("⌛ Claim @%s di %s habis, env sekarang kosong", ev.Actor, ev.Env), "Good", nil
+		return fmt.Sprintf("⌛ Claim @%s di %s habis, sekarang kosong", ev.Actor, scope), "Good", nil
 	case patok.EventExpiring:
 		return fmt.Sprintf("⏰ @%s, claim kamu di %s habis %s. Extend di dashboard kalau masih dipakai.",
-			ev.Actor, ev.Env, until()), "Warning", nil
+			ev.Actor, scope, until()), "Warning", nil
 	case patok.EventStillHeld:
 		since := "-"
 		if ev.Claim != nil {
@@ -141,7 +146,7 @@ func describe(ev patok.Event) (title, color string, facts []map[string]string) {
 		if ev.Claim != nil && ev.Claim.Purpose != "" {
 			purpose = ev.Claim.Purpose
 		}
-		return fmt.Sprintf("♾️ @%s masih memegang %s tanpa batas waktu. Lepas di dashboard kalau sudah selesai.", ev.Actor, ev.Env),
+		return fmt.Sprintf("♾️ @%s masih memegang %s tanpa batas waktu. Lepas di dashboard kalau sudah selesai.", ev.Actor, scope),
 			"Warning", []map[string]string{fact("Sejak", since), fact("Keperluan", purpose), fact("Branch", branch())}
 	case patok.EventDeployed:
 		icon, color := "🚀", "Default"
@@ -159,7 +164,7 @@ func describe(ev patok.Event) (title, color string, facts []map[string]string) {
 		if ev.Claim != nil {
 			holder = "@" + ev.Claim.Username
 		}
-		return fmt.Sprintf("⚠️ FORCE deploy ke %s oleh @%s", ev.Env, ev.Actor), "Attention",
+		return fmt.Sprintf("⚠️ FORCE deploy ke %s oleh @%s", scope, ev.Actor), "Attention",
 			[]map[string]string{fact("Pemegang claim", holder), fact("Ref", ev.Ref)}
 	}
 	return string(ev.Kind) + " " + ev.Env, "Default", nil

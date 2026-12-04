@@ -7,7 +7,8 @@ import { EnvCard } from '../components/EnvCard'
 import { SearchIcon } from '../components/icons'
 import { Segmented } from '../components/Segmented'
 import { useCountTo } from '../lib/motion'
-import { envStatus, isMember, isMine, STATUS, type EnvStatus } from '../components/status'
+import { envStatus, isMine, STATUS, type EnvStatus } from '../components/status'
+import type { Environment } from '../api/types'
 import { useNow } from '../lib/time'
 
 export function Dashboard({ me }: { me: Me }) {
@@ -16,7 +17,7 @@ export function Dashboard({ me }: { me: Me }) {
   const onlyMine = params.get('mine') === '1'
   const [query, setQuery] = useState('')
   const now = useNow()
-  const [claiming, setClaiming] = useState<string | null>(null)
+  const [claiming, setClaiming] = useState<Environment | null>(null)
 
   const groups = useGroups()
   const envs = useEnvironments()
@@ -36,7 +37,7 @@ export function Dashboard({ me }: { me: Me }) {
       total: active.length,
       free: n('free'),
       held: active.length - n('free'),
-      mine: active.filter((e) => isMine(e, me.user) || isMember(e, me.user)).length,
+      mine: active.filter((e) => isMine(e, me.user)).length,
       expiring: n('expiring'),
     }
   }, [envs.data, me.user, now])
@@ -46,12 +47,16 @@ export function Dashboard({ me }: { me: Me }) {
     return (envs.data ?? []).filter(
       (e) =>
         (!group || e.group === group) &&
-        (!onlyMine || isMine(e, me.user) || isMember(e, me.user)) &&
+        (!onlyMine || isMine(e, me.user)) &&
         (!q ||
           e.name.includes(q) ||
-          e.claim?.username.toLowerCase().includes(q) ||
-          e.claim?.branch.toLowerCase().includes(q) ||
-          e.claim?.members.some((m) => m.toLowerCase().includes(q))),
+          e.claims.some(
+            (c) =>
+              c.username.toLowerCase().includes(q) ||
+              c.branch.toLowerCase().includes(q) ||
+              c.service?.name.toLowerCase().includes(q) ||
+              c.members.some((m) => m.toLowerCase().includes(q)),
+          )),
     )
   }, [envs.data, group, onlyMine, query, me.user])
 
@@ -120,7 +125,7 @@ export function Dashboard({ me }: { me: Me }) {
             { value: '', label: 'Semua' },
             ...(groups.data ?? []).map((g) => {
               const list = envs.data!.filter((e) => e.group === g.slug && e.active)
-              const free = list.filter((e) => !e.claim).length
+              const free = list.filter((e) => e.claims.length === 0).length
               return {
                 value: g.slug,
                 label: (
@@ -140,7 +145,7 @@ export function Dashboard({ me }: { me: Me }) {
           <SearchIcon width={16} height={16} className="opacity-50" />
           <input
             type="search"
-            placeholder="Cari env, user, atau branch"
+            placeholder="Cari env, service, user, atau branch"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
@@ -185,7 +190,7 @@ export function Dashboard({ me }: { me: Me }) {
         )
       })}
 
-      <ClaimDialog envName={claiming} policy={me.policy} onClose={() => setClaiming(null)} />
+      <ClaimDialog env={claiming} me={me.user} policy={me.policy} onClose={() => setClaiming(null)} />
     </div>
   )
 }

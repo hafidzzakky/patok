@@ -27,8 +27,26 @@ export interface Group {
   hasWebhook: boolean
 }
 
+/** A service: a GitLab project deployed into a group's environments. */
+export interface ServiceRef {
+  id: number
+  name: string
+  project: string
+}
+
+export interface AppService extends ServiceRef {
+  group: string
+  /** admin = registered on the Admin page; ci = registered on its first deploy. */
+  source: 'admin' | 'ci'
+}
+
 export interface Claim {
   id: number
+  env: string
+  /** true: locks the whole env. false: only `service`, others can claim other services. */
+  wholeEnv: boolean
+  /** The service the claim is about (for a whole-env claim: optional, where the branch lives). */
+  service: ServiceRef | null
   username: string
   branch: string
   purpose: string
@@ -64,7 +82,8 @@ export interface Environment {
   url: string
   description: string
   active: boolean
-  claim: Claim | null
+  /** Open claims: one whole-env claim, or any number of claims on different services. */
+  claims: Claim[]
   lastDeployment: Deployment | null
 }
 
@@ -74,6 +93,8 @@ export interface History {
 }
 
 export interface ClaimRequest {
+  serviceId?: number
+  wholeEnv: boolean
   durationMinutes?: number
   indefinite?: boolean
   members?: string[]
@@ -94,4 +115,18 @@ export interface GroupInput {
   slug: string
   name: string
   teamsWebhookUrl?: string
+}
+
+/** A GitLab user as Patok knows them (avatar URL comes from GitLab). */
+export interface Person {
+  username: string
+  name: string
+  avatarUrl: string
+}
+
+/** A search answered by GitLab (as the signed-in user) or, as a fallback, from Patok's own data. */
+export interface Lookup<T> {
+  items: T[]
+  source: 'gitlab' | 'patok'
+  needsRelogin: boolean
 }

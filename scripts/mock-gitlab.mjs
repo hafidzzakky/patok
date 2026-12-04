@@ -8,6 +8,16 @@ const PORT = Number(process.env.MOCK_GITLAB_PORT ?? 9999)
 const codes = new Map() // code -> username
 const tokens = new Map() // access token -> username
 
+// A small directory of people and branches, so user and branch search can be tried locally.
+const PEOPLE = ['andi', 'budi', 'citra', 'dimas', 'eka', 'fajar', 'gita', 'hana', 'irfan', 'joko', 'kartika', 'lead']
+const BRANCHES = ['main', 'develop', 'release/2.14', 'release/2.15', 'feat/refund-flow', 'feat/promo-banner',
+  'feat/onboarding-v2', 'feat/eva-ledger', 'fix/refund-timeout', 'fix/cart-total', 'chore/bump-deps']
+const HUES = [95, 150, 200, 25, 45, 280, 330, 175]
+const profile = (u) => ({
+  username: u, name: u[0].toUpperCase() + u.slice(1), state: 'active', bot: false,
+  avatar_url: `http://localhost:${PORT}/avatars/${u}.svg`,
+})
+
 const page = (body) => `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>GitLab tiruan</title>
 <style>body{font:16px system-ui;background:#fafafa;display:grid;place-items:center;min-height:100vh;margin:0}
@@ -55,11 +65,30 @@ createServer((req, res) => {
     })
   }
 
-  // 3. Who is this token? (called by the Patok server)
-  if (url.pathname === '/api/v4/user') {
-    const user = tokens.get((req.headers.authorization ?? '').replace(/^Bearer /, ''))
-    res.writeHead(user ? 200 : 401, { 'Content-Type': 'application/json' })
-    return res.end(JSON.stringify(user ? { username: user, name: user, state: 'active', avatar_url: '' } : { message: '401 Unauthorized' }))
+  // Avatars: a coloured circle with initials per user.
+  const av = url.pathname.match(/^\/avatars\/([\w.-]+)\.svg$/)
+  if (av) {
+    const u = av[1]
+    const hue = HUES[[...u].reduce((h, ch) => h + ch.charCodeAt(0), 0) % HUES.length]
+    res.writeHead(200, { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'max-age=3600' })
+    return res.end(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="hsl(${hue} 45% 45%)"/><text x="32" y="41" font-family="system-ui,sans-serif" font-size="26" font-weight="600" fill="#fff" text-anchor="middle">${u.slice(0, 2).toUpperCase()}</text></svg>`)
+  }
+
+  // 3. API calls made by the Patok server with a user's token.
+  const who = tokens.get((req.headers.authorization ?? '').replace(/^Bearer /, ''))
+  const json = (status, body) => {
+    res.writeHead(status, { 'Content-Type': 'application/json' })
+    res.end(JSON.stringify(body))
+  }
+  if (url.pathname.startsWith('/api/v4/') && !who) return json(401, { message: '401 Unauthorized' })
+  if (url.pathname === '/api/v4/user') return json(200, profile(who))
+  if (url.pathname === '/api/v4/users') {
+    const q = (url.searchParams.get('search') ?? '').toLowerCase()
+    return json(200, PEOPLE.filter((p) => p.includes(q)).slice(0, 12).map(profile))
+  }
+  if (/^\/api\/v4\/projects\/[^/]+\/repository\/branches$/.test(url.pathname)) {
+    const q = (url.searchParams.get('search') ?? '').toLowerCase()
+    return json(200, BRANCHES.filter((b) => b.includes(q)).map((name) => ({ name })))
   }
 
   res.writeHead(404)

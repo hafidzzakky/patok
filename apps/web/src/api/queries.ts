@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, ApiError, patch, post, put } from './client'
 import type { AuthMode } from './auth'
 import type {
+  AppService,
   Claim,
   ClaimRequest,
   Environment,
@@ -9,7 +10,9 @@ import type {
   Group,
   GroupInput,
   History,
+  Lookup,
   Me,
+  Person,
 } from './types'
 
 export const keys = {
@@ -73,44 +76,31 @@ export function useHistory(name: string) {
   })
 }
 
-/** Patches one environment's claim in every cached list, for optimistic updates. */
-function setClaimEverywhere(qc: ReturnType<typeof useQueryClient>, name: string, claim: Claim | null) {
-  qc.setQueriesData<Environment[]>({ queryKey: keys.envsAll }, (old) =>
-    old?.map((e) => (e.name === name ? { ...e, claim } : e)),
+/** Drops a claim from every cached environment, so a release shows at once. */
+function dropClaim(qc: ReturnType<typeof useQueryClient>, claimId: number) {
+  const strip = (e: Environment) => ({ ...e, claims: e.claims.filter((c) => c.id !== claimId) })
+  qc.setQueriesData<Environment[]>({ queryKey: keys.envsAll }, (old) => old?.map(strip))
+  qc.setQueriesData<Environment>({ queryKey: ['environment'] }, (old) =>
+    old && 'claims' in old ? strip(old) : old,
   )
-  qc.setQueryData<Environment>(keys.env(name), (old) => (old ? { ...old, claim } : old))
 }
 
-function useEnvMutation<TVars, TResult>(
+function useClaimMutation<TVars, TResult>(
   fn: (vars: TVars) => Promise<TResult>,
-  opts: {
-    optimistic?: (vars: TVars, me?: Me) => { name: string; claim: Claim | null }
-    onSuccessClaim?: (vars: TVars, result: TResult) => { name: string; claim: Claim | null }
-  } = {},
+  optimisticDrop?: (vars: TVars) => number,
 ) {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: fn,
     onMutate: async (vars) => {
-      if (!opts.optimistic) return {}
+      if (!optimisticDrop) return {}
       await qc.cancelQueries({ queryKey: keys.envsAll })
-      const snapshot = qc.getQueriesData({ queryKey: keys.envsAll })
-      const { name, claim } = opts.optimistic(vars, qc.getQueryData<Me>(keys.me))
-      const single = qc.getQueryData(keys.env(name))
-      setClaimEverywhere(qc, name, claim)
-      return { snapshot, single, name }
+      const snapshot = [...qc.getQueriesData({ queryKey: keys.envsAll }), ...qc.getQueriesData({ queryKey: ['environment'] })]
+      dropClaim(qc, optimisticDrop(vars))
+      return { snapshot }
     },
     onError: (_err, _vars, ctx) => {
-      if (ctx && 'snapshot' in ctx && ctx.snapshot) {
-        ctx.snapshot.forEach(([key, data]) => qc.setQueryData(key, data))
-        qc.setQueryData(keys.env(ctx.name!), ctx.single)
-      }
-    },
-    onSuccess: (result, vars) => {
-      if (opts.onSuccessClaim) {
-        const { name, claim } = opts.onSuccessClaim(vars, result)
-        setClaimEverywhere(qc, name, claim)
-      }
+      if (ctx && 'snapshot' in ctx && ctx.snapshot) ctx.snapshot.forEach(([key, data]) => qc.setQueryData(key, data))
     },
     onSettled: () => {
       qc.invalidateQueries({ queryKey: keys.envsAll })
@@ -120,34 +110,92 @@ function useEnvMutation<TVars, TResult>(
 }
 
 export function useClaim() {
-  return useEnvMutation(
-    ({ name, ...body }: ClaimRequest & { name: string }) =>
-      post<Claim>(`/api/environments/${encodeURIComponent(name)}/claim`, body),
-    { onSuccessClaim: (vars, claim) => ({ name: vars.name, claim }) },
+  return useClaimMutation(({ name, ...body }: ClaimRequest & { name: string }) =>
+    post<Claim>(`/api/environments/${encodeURIComponent(name)}/claim`, body),
   )
 }
 
 export function useExtend() {
-  return useEnvMutation(
-    ({ name, durationMinutes }: { name: string; durationMinutes: number }) =>
-      post<Claim>(`/api/environments/${encodeURIComponent(name)}/extend`, { durationMinutes }),
-    { onSuccessClaim: (vars, claim) => ({ name: vars.name, claim }) },
+  return useClaimMutation(({ id, durationMinutes }: { id: number; durationMinutes: number }) =>
+    post<Claim>(`/api/claims/${id}/extend`, { durationMinutes }),
   )
 }
 
 export function useRelease() {
-  return useEnvMutation(
-    ({ name }: { name: string }) => post<void>(`/api/environments/${encodeURIComponent(name)}/release`),
-    { optimistic: ({ name }) => ({ name, claim: null }) },
+  return useClaimMutation(
+    ({ id }: { id: number }) => post<Claim>(`/api/claims/${id}/release`),
+    ({ id }) => id,
   )
 }
 
 export function useUpdateMembers() {
-  return useEnvMutation(
-    ({ name, members }: { name: string; members: string[] }) =>
-      put<Claim>(`/api/environments/${encodeURIComponent(name)}/members`, { members }),
-    { onSuccessClaim: (vars, claim) => ({ name: vars.name, claim }) },
+  return useClaimMutation(({ id, members }: { id: number; members: string[] }) =>
+    put<Claim>(`/api/claims/${id}/members`, { members }),
   )
+}
+
+// ---------------------------------------------------------------- services & people
+
+export function useServices(group?: string) {
+  return useQuery({
+    queryKey: ['services', group ?? ''],
+    queryFn: () => api<AppService[]>(`/api/services${group ? `?group=${encodeURIComponent(group)}` : ''}`),
+    staleTime: 60_000,
+  })
+}
+
+export function useCreateService() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (input: { group: string; project: string; name?: string }) => post<AppService>('/api/admin/services', input),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['services'] }),
+  })
+}
+
+export function useDeleteService() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (id: number) => api<void>(`/api/admin/services/${id}`, { method: 'DELETE' }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['services'] }),
+  })
+}
+
+/** Everyone Patok knows, keyed by lower-cased username, for names and GitLab avatars. */
+export function usePeople() {
+  return useQuery({
+    queryKey: ['people'],
+    queryFn: async () => {
+      const list = await api<Person[]>('/api/users')
+      return new Map(list.map((p) => [p.username.toLowerCase(), p]))
+    },
+    staleTime: 5 * 60_000,
+  })
+}
+
+export function usePeopleSearch(query: string) {
+  const qc = useQueryClient()
+  return useQuery({
+    queryKey: ['people-search', query],
+    queryFn: async () => {
+      const r = await api<Lookup<Person>>(`/api/gitlab/users?search=${encodeURIComponent(query)}`)
+      // New faces from GitLab: refresh the avatar directory in the background.
+      if (r.source === 'gitlab') qc.invalidateQueries({ queryKey: ['people'] })
+      return r
+    },
+    staleTime: 60_000,
+    placeholderData: (prev) => prev,
+  })
+}
+
+export function useBranchSearch(project: string | undefined, query: string) {
+  return useQuery({
+    queryKey: ['branches', project, query],
+    queryFn: () =>
+      api<Lookup<string>>(`/api/gitlab/branches?project=${encodeURIComponent(project!)}&search=${encodeURIComponent(query)}`),
+    enabled: !!project,
+    staleTime: 60_000,
+    placeholderData: (prev) => prev,
+  })
 }
 
 export function useCreateEnvironment() {

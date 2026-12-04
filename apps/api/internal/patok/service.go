@@ -62,13 +62,18 @@ func (s *Service) ListGroups(ctx context.Context) ([]Group, error) {
 	})
 }
 
+// querier is satisfied by both the pool and a transaction.
+type querier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+}
+
 const envSelect = `
 SELECT e.id, e.name, g.slug, g.name, e.namespace, e.url, e.description, e.active,
-       c.id, c.username, c.branch, c.purpose, c.source, c.started_at, c.expires_at, c.members,
        d.id, d.username, d.ref, d.sha, d.project, d.pipeline_url, d.status, d.forced, d.deployed_at
 FROM environments e
 JOIN groups g ON g.id = e.group_id
-LEFT JOIN claims c ON c.environment_id = e.id AND c.released_at IS NULL AND (c.expires_at IS NULL OR c.expires_at > $1)
 LEFT JOIN LATERAL (
     SELECT * FROM deployments WHERE environment_id = e.id ORDER BY deployed_at DESC, id DESC LIMIT 1
 ) d ON true`
@@ -76,26 +81,17 @@ LEFT JOIN LATERAL (
 func scanEnv(r pgx.CollectableRow) (Environment, error) {
 	var e Environment
 	var (
-		cID                                  *int64
-		cUser, cBranch, cPurpose, cSource    *string
-		cStart, cExp                         *time.Time
-		cMembers                             []string
 		dID                                  *int64
 		dUser, dRef, dSHA, dProj, dPipe, dSt *string
 		dForced                              *bool
 		dAt                                  *time.Time
 	)
 	err := r.Scan(&e.ID, &e.Name, &e.Group, &e.GroupName, &e.Namespace, &e.URL, &e.Description, &e.Active,
-		&cID, &cUser, &cBranch, &cPurpose, &cSource, &cStart, &cExp, &cMembers,
 		&dID, &dUser, &dRef, &dSHA, &dProj, &dPipe, &dSt, &dForced, &dAt)
 	if err != nil {
 		return e, err
 	}
-	if cID != nil {
-		e.Claim = &Claim{ID: *cID, Username: *cUser, Branch: *cBranch, Purpose: *cPurpose,
-			Source: *cSource, StartedAt: *cStart, ExpiresAt: cExp, Members: cMembers}
-		e.Claim.normalize()
-	}
+	e.Claims = []Claim{}
 	if dID != nil {
 		e.LastDeployment = &Deployment{ID: *dID, Username: *dUser, Ref: *dRef, SHA: *dSHA, Project: *dProj,
 			PipelineURL: *dPipe, Status: *dSt, Forced: *dForced, DeployedAt: *dAt}
@@ -103,18 +99,78 @@ func scanEnv(r pgx.CollectableRow) (Environment, error) {
 	return e, nil
 }
 
+const claimSelect = `
+SELECT c.id, e.name, c.whole_env, sv.id, sv.name, sv.gitlab_project, c.username, c.branch, c.purpose,
+       c.source, c.members, c.started_at, c.expires_at, c.released_at, c.release_reason
+FROM claims c
+JOIN environments e ON e.id = c.environment_id
+LEFT JOIN services sv ON sv.id = c.service_id`
+
+func scanClaim(r pgx.CollectableRow) (Claim, error) {
+	var c Claim
+	var svID *int
+	var svName, svProject *string
+	err := r.Scan(&c.ID, &c.Env, &c.WholeEnv, &svID, &svName, &svProject, &c.Username, &c.Branch, &c.Purpose,
+		&c.Source, &c.Members, &c.StartedAt, &c.ExpiresAt, &c.ReleasedAt, &c.ReleaseReason)
+	if svID != nil {
+		c.Service = &ServiceRef{ID: *svID, Name: *svName, Project: *svProject}
+	}
+	c.normalize()
+	return c, err
+}
+
+// liveClaims returns the open, unexpired claims on the given environments, whole-env claims first.
+func liveClaims(ctx context.Context, q querier, envIDs []int, now time.Time) ([]Claim, map[string][]Claim, error) {
+	rows, err := q.Query(ctx, claimSelect+`
+		WHERE c.environment_id = ANY($1) AND c.released_at IS NULL AND (c.expires_at IS NULL OR c.expires_at > $2)
+		ORDER BY c.whole_env DESC, sv.name, c.started_at`, envIDs, now)
+	if err != nil {
+		return nil, nil, err
+	}
+	list, err := pgx.CollectRows(rows, scanClaim)
+	if err != nil {
+		return nil, nil, err
+	}
+	byEnv := map[string][]Claim{}
+	for _, c := range list {
+		byEnv[c.Env] = append(byEnv[c.Env], c)
+	}
+	return list, byEnv, nil
+}
+
+func (s *Service) attachClaims(ctx context.Context, envs []Environment) error {
+	ids := make([]int, len(envs))
+	for i, e := range envs {
+		ids[i] = e.ID
+	}
+	_, byEnv, err := liveClaims(ctx, s.db, ids, s.Now())
+	if err != nil {
+		return err
+	}
+	for i := range envs {
+		if cs := byEnv[envs[i].Name]; cs != nil {
+			envs[i].Claims = cs
+		}
+	}
+	return nil
+}
+
 func (s *Service) ListEnvironments(ctx context.Context, group string, includeInactive bool) ([]Environment, error) {
 	rows, err := s.db.Query(ctx, envSelect+`
-		WHERE ($2 = '' OR g.slug = $2) AND (e.active OR $3)
-		ORDER BY g.id, e.name`, s.Now(), group, includeInactive)
+		WHERE ($1 = '' OR g.slug = $1) AND (e.active OR $2)
+		ORDER BY g.id, e.name`, group, includeInactive)
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, scanEnv)
+	envs, err := pgx.CollectRows(rows, scanEnv)
+	if err != nil {
+		return nil, err
+	}
+	return envs, s.attachClaims(ctx, envs)
 }
 
 func (s *Service) GetEnvironment(ctx context.Context, name string) (*Environment, error) {
-	rows, err := s.db.Query(ctx, envSelect+` WHERE e.name = $2 AND $3`, s.Now(), name, true)
+	rows, err := s.db.Query(ctx, envSelect+` WHERE e.name = $1`, name)
 	if err != nil {
 		return nil, err
 	}
@@ -122,7 +178,14 @@ func (s *Service) GetEnvironment(ctx context.Context, name string) (*Environment
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, errNotFound("environment " + name)
 	}
-	return &e, err
+	if err != nil {
+		return nil, err
+	}
+	envs := []Environment{e}
+	if err := s.attachClaims(ctx, envs); err != nil {
+		return nil, err
+	}
+	return &envs[0], nil
 }
 
 func (s *Service) History(ctx context.Context, name string, limit int) (*History, error) {
@@ -132,19 +195,12 @@ func (s *Service) History(ctx context.Context, name string, limit int) (*History
 	}
 	h := &History{Claims: []Claim{}, Deployments: []Deployment{}}
 
-	rows, err := s.db.Query(ctx, `
-		SELECT id, username, branch, purpose, source, started_at, expires_at, released_at, release_reason, members
-		FROM claims WHERE environment_id = $1 ORDER BY started_at DESC, id DESC LIMIT $2`, env.ID, limit)
+	rows, err := s.db.Query(ctx, claimSelect+`
+		WHERE c.environment_id = $1 ORDER BY c.started_at DESC, c.id DESC LIMIT $2`, env.ID, limit)
 	if err != nil {
 		return nil, err
 	}
-	if h.Claims, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (Claim, error) {
-		var c Claim
-		err := r.Scan(&c.ID, &c.Username, &c.Branch, &c.Purpose, &c.Source, &c.StartedAt, &c.ExpiresAt,
-			&c.ReleasedAt, &c.ReleaseReason, &c.Members)
-		c.normalize()
-		return c, err
-	}); err != nil {
+	if h.Claims, err = pgx.CollectRows(rows, scanClaim); err != nil {
 		return nil, err
 	}
 
@@ -164,15 +220,124 @@ func (s *Service) History(ctx context.Context, name string, limit int) (*History
 	return h, nil
 }
 
+// ---------------------------------------------------------------- services
+
+// ListServices returns the services of a group (all groups when group is "").
+func (s *Service) ListServices(ctx context.Context, group string) ([]AppService, error) {
+	rows, err := s.db.Query(ctx, `
+		SELECT sv.id, g.slug, sv.name, sv.gitlab_project, sv.source
+		FROM services sv JOIN groups g ON g.id = sv.group_id
+		WHERE $1 = '' OR g.slug = $1
+		ORDER BY g.id, sv.name`, group)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (AppService, error) {
+		var sv AppService
+		err := r.Scan(&sv.ID, &sv.Group, &sv.Name, &sv.Project, &sv.Source)
+		return sv, err
+	})
+}
+
+var projectRe = regexp.MustCompile(`^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)+$`)
+
+// serviceName is the last segment of a project path: minerva/backend/payment-svc -> payment-svc.
+func serviceName(project string) string {
+	return project[strings.LastIndex(project, "/")+1:]
+}
+
+type ServiceInput struct {
+	Group   string `json:"group"`
+	Name    string `json:"name"`
+	Project string `json:"project"`
+}
+
+func (s *Service) CreateService(ctx context.Context, actor string, in ServiceInput) (*AppService, error) {
+	in.Project = strings.Trim(strings.TrimSpace(in.Project), "/")
+	if !projectRe.MatchString(in.Project) {
+		return nil, errInvalid("project GitLab harus berupa path lengkap, mis. minerva/backend/payment-svc")
+	}
+	if strings.TrimSpace(in.Name) == "" {
+		in.Name = serviceName(in.Project)
+	}
+	sv := &AppService{Group: in.Group, Name: strings.TrimSpace(in.Name), Project: in.Project, Source: "admin"}
+	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx, `
+			INSERT INTO services (group_id, name, gitlab_project, source)
+			SELECT id, $2, $3, 'admin' FROM groups WHERE slug = $1 RETURNING id`,
+			in.Group, sv.Name, sv.Project).Scan(&sv.ID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errNotFound("group " + in.Group)
+		}
+		if isUniqueViolation(err) {
+			return &Error{Status: http.StatusConflict, Code: "exists", Message: in.Project + " sudah terdaftar di group ini"}
+		}
+		if err != nil {
+			return err
+		}
+		return audit(ctx, tx, actor, "create_service", "", in.Group+"/"+sv.Project)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return sv, nil
+}
+
+// DeleteService removes a service that no open claim is using.
+func (s *Service) DeleteService(ctx context.Context, actor string, id int) error {
+	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		var open int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM claims WHERE service_id = $1 AND released_at IS NULL
+			AND (expires_at IS NULL OR expires_at > $2)`, id, s.Now()).Scan(&open); err != nil {
+			return err
+		}
+		if open > 0 {
+			return &Error{Status: http.StatusConflict, Code: "in_use", Message: "service ini masih di-claim; lepaskan dulu claim-nya"}
+		}
+		// Past claims keep their history but lose the link.
+		if _, err := tx.Exec(ctx, `UPDATE claims SET service_id = NULL, whole_env = true WHERE service_id = $1 AND released_at IS NOT NULL`, id); err != nil {
+			return err
+		}
+		var project string
+		err := tx.QueryRow(ctx, `DELETE FROM services WHERE id = $1 RETURNING gitlab_project`, id).Scan(&project)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errNotFound("service")
+		}
+		if err != nil {
+			return err
+		}
+		return audit(ctx, tx, actor, "delete_service", "", project)
+	})
+}
+
+// serviceForProject finds the group's service for a GitLab project, registering it on first use
+// (source "ci"), so services appear as soon as a pipeline deploys them.
+func (s *Service) serviceForProject(ctx context.Context, groupID int, project string) (*ServiceRef, error) {
+	project = strings.Trim(project, "/")
+	if !projectRe.MatchString(project) {
+		return nil, nil
+	}
+	var sv ServiceRef
+	err := s.db.QueryRow(ctx, `
+		INSERT INTO services (group_id, name, gitlab_project, source) VALUES ($1, $2, $3, 'ci')
+		ON CONFLICT (group_id, gitlab_project) DO UPDATE SET gitlab_project = EXCLUDED.gitlab_project
+		RETURNING id, name, gitlab_project`, groupID, serviceName(project), project).Scan(&sv.ID, &sv.Name, &sv.Project)
+	return &sv, err
+}
+
 // ---------------------------------------------------------------- claim lifecycle
 
 type ClaimInput struct {
 	Duration   time.Duration
 	Indefinite bool // no time limit; requires Policy.AllowIndefinite and a purpose
-	Branch     string
-	Purpose    string
-	Members    []string
-	Source     string // web | ci
+	// ServiceID is the service the claim is about (0 = none). WholeEnv locks the whole env;
+	// without it the claim covers only ServiceID, so others can claim other services.
+	ServiceID int
+	WholeEnv  bool
+	Branch    string
+	Purpose   string
+	Members   []string
+	Source    string // web | ci
 }
 
 var usernameRe = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
@@ -210,36 +375,50 @@ type lockedEnv struct {
 	Webhook string
 }
 
-func (s *Service) lockEnv(ctx context.Context, tx pgx.Tx, name string) (*lockedEnv, error) {
+func (s *Service) lockEnv(ctx context.Context, tx pgx.Tx, where string, arg any) (*lockedEnv, error) {
 	var e lockedEnv
 	err := tx.QueryRow(ctx, `
 		SELECT e.id, e.name, e.group_id, e.active, g.teams_webhook_url
 		FROM environments e JOIN groups g ON g.id = e.group_id
-		WHERE e.name = $1 FOR UPDATE OF e`, name).Scan(&e.ID, &e.Name, &e.GroupID, &e.Active, &e.Webhook)
+		WHERE `+where+` FOR UPDATE OF e`, arg).Scan(&e.ID, &e.Name, &e.GroupID, &e.Active, &e.Webhook)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, errNotFound("environment " + name)
+		return nil, errNotFound("environment")
 	}
 	return &e, err
 }
 
-// openClaim returns the live claim on env, first closing out one that has expired
+// openClaims returns the live claims on env, first closing out ones that have expired
 // but not yet been swept by the reaper.
-func (s *Service) openClaim(ctx context.Context, tx pgx.Tx, envID int, now time.Time) (*Claim, error) {
+func (s *Service) openClaims(ctx context.Context, tx pgx.Tx, envID int, now time.Time) ([]Claim, error) {
 	if _, err := tx.Exec(ctx, `
 		UPDATE claims SET released_at = expires_at, release_reason = 'expired'
 		WHERE environment_id = $1 AND released_at IS NULL AND expires_at <= $2`, envID, now); err != nil {
 		return nil, err
 	}
-	var c Claim
-	err := tx.QueryRow(ctx, `
-		SELECT id, username, branch, purpose, source, started_at, expires_at, members
-		FROM claims WHERE environment_id = $1 AND released_at IS NULL`, envID).
-		Scan(&c.ID, &c.Username, &c.Branch, &c.Purpose, &c.Source, &c.StartedAt, &c.ExpiresAt, &c.Members)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
+	list, _, err := liveClaims(ctx, tx, []int{envID}, now)
+	return list, err
+}
+
+// lockClaim locks the claim's environment and returns the claim if it is still open.
+func (s *Service) lockClaim(ctx context.Context, tx pgx.Tx, id int64) (*lockedEnv, *Claim, error) {
+	env, err := s.lockEnv(ctx, tx, `e.id = (SELECT environment_id FROM claims WHERE id = $1)`, id)
+	if err != nil {
+		var de *Error
+		if errors.As(err, &de) && de.Code == "not_found" {
+			return nil, nil, errNotFound("claim")
+		}
+		return nil, nil, err
 	}
-	c.normalize()
-	return &c, err
+	open, err := s.openClaims(ctx, tx, env.ID, s.Now())
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, c := range open {
+		if c.ID == id {
+			return env, &c, nil
+		}
+	}
+	return nil, nil, &Error{Status: http.StatusConflict, Code: "not_held", Message: "claim ini sudah tidak aktif"}
 }
 
 func (s *Service) checkDuration(d time.Duration) (time.Duration, error) {
@@ -255,6 +434,19 @@ func (s *Service) checkDuration(d time.Duration) (time.Duration, error) {
 	return d, nil
 }
 
+// conflict returns the open claim that blocks a new claim of the given scope, if any.
+//   - a whole-env claim is blocked by any open claim;
+//   - a service claim is blocked by a whole-env claim or a claim on the same service.
+func conflict(open []Claim, wholeEnv bool, serviceID int) *Claim {
+	for i := range open {
+		c := &open[i]
+		if wholeEnv || c.WholeEnv || (c.Service != nil && c.Service.ID == serviceID) {
+			return c
+		}
+	}
+	return nil
+}
+
 func (s *Service) Claim(ctx context.Context, actor, envName string, in ClaimInput) (*Claim, error) {
 	var dur time.Duration
 	var err error
@@ -268,6 +460,9 @@ func (s *Service) Claim(ctx context.Context, actor, envName string, in ClaimInpu
 	} else if dur, err = s.checkDuration(in.Duration); err != nil {
 		return nil, err
 	}
+	if !in.WholeEnv && in.ServiceID == 0 {
+		return nil, errInvalid("pilih service yang di-claim, atau claim seluruh env")
+	}
 	members, err := cleanMembers(actor, in.Members)
 	if err != nil {
 		return nil, err
@@ -279,53 +474,84 @@ func (s *Service) Claim(ctx context.Context, actor, envName string, in ClaimInpu
 	var webhook string
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		now := s.Now()
-		env, err := s.lockEnv(ctx, tx, envName)
+		env, err := s.lockEnv(ctx, tx, `e.name = $1`, envName)
 		if err != nil {
-			return err
+			return errNotFound("environment " + envName)
 		}
 		if !env.Active {
 			return errForbidden("%s sedang dinonaktifkan", env.Name)
 		}
 		webhook = env.Webhook
-		cur, err := s.openClaim(ctx, tx, env.ID, now)
+
+		var service *ServiceRef
+		if in.ServiceID != 0 {
+			var sv ServiceRef
+			err := tx.QueryRow(ctx, `SELECT id, name, gitlab_project FROM services WHERE id = $1 AND group_id = $2`,
+				in.ServiceID, env.GroupID).Scan(&sv.ID, &sv.Name, &sv.Project)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return errInvalid("service tidak terdaftar di group %s", env.Name)
+			}
+			if err != nil {
+				return err
+			}
+			service = &sv
+		}
+
+		open, err := s.openClaims(ctx, tx, env.ID, now)
 		if err != nil {
 			return err
 		}
-		if cur != nil {
-			if strings.EqualFold(cur.Username, actor) {
+		if cur := conflict(open, in.WholeEnv, in.ServiceID); cur != nil {
+			if strings.EqualFold(cur.Username, actor) && cur.WholeEnv == in.WholeEnv {
 				return &Error{Status: http.StatusConflict, Code: "already_yours", Claim: cur,
-					Message: fmt.Sprintf("%s sudah kamu pegang; gunakan extend untuk menambah waktu", env.Name)}
+					Message: fmt.Sprintf("%s sudah kamu pegang; tambah waktunya saja", cur.Scope(env.Name))}
+			}
+			if in.WholeEnv && !cur.WholeEnv {
+				return &Error{Status: http.StatusConflict, Code: "env_held", Claim: cur,
+					Message: fmt.Sprintf("tidak bisa claim seluruh %s: %s sedang dipakai @%s. Claim service lain saja, atau tunggu dilepas",
+						env.Name, cur.Scope(env.Name), cur.Username)}
 			}
 			return errHeld(env.Name, cur)
 		}
 
+		// The per-person limit counts environments, not claims: several services in one env count once.
 		var held int
 		if err := tx.QueryRow(ctx, `
-			SELECT count(*) FROM claims c JOIN environments e ON e.id = c.environment_id
-			WHERE e.group_id = $1 AND lower(c.username) = lower($2)
-			  AND c.released_at IS NULL AND (c.expires_at IS NULL OR c.expires_at > $3)`, env.GroupID, actor, now).Scan(&held); err != nil {
+			SELECT count(DISTINCT c.environment_id) FROM claims c JOIN environments e ON e.id = c.environment_id
+			WHERE e.group_id = $1 AND lower(c.username) = lower($2) AND c.environment_id <> $4
+			  AND c.released_at IS NULL AND (c.expires_at IS NULL OR c.expires_at > $3)`,
+			env.GroupID, actor, now, env.ID).Scan(&held); err != nil {
 			return err
 		}
-		if held >= s.policy.MaxClaimsPerGroup {
+		alreadyHere := false
+		for _, c := range open {
+			alreadyHere = alreadyHere || strings.EqualFold(c.Username, actor)
+		}
+		if !alreadyHere && held >= s.policy.MaxClaimsPerGroup {
 			return &Error{Status: http.StatusConflict, Code: "limit_reached",
 				Message: fmt.Sprintf("kamu sudah memegang %d env di group ini (maksimal %d); lepaskan salah satu dulu",
 					held, s.policy.MaxClaimsPerGroup)}
 		}
 
-		claim = &Claim{Username: actor, Branch: strings.TrimSpace(in.Branch), Purpose: strings.TrimSpace(in.Purpose),
+		claim = &Claim{Env: env.Name, WholeEnv: in.WholeEnv, Service: service, Username: actor,
+			Branch: strings.TrimSpace(in.Branch), Purpose: strings.TrimSpace(in.Purpose),
 			Source: in.Source, StartedAt: now, Members: members}
 		if !in.Indefinite {
 			exp := now.Add(dur)
 			claim.ExpiresAt = &exp
 		}
 		claim.normalize()
+		var serviceID *int
+		if service != nil {
+			serviceID = &service.ID
+		}
 		err = tx.QueryRow(ctx, `
-			INSERT INTO claims (environment_id, username, branch, purpose, source, started_at, expires_at, members)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
-			env.ID, claim.Username, claim.Branch, claim.Purpose, claim.Source, claim.StartedAt, claim.ExpiresAt,
-			claim.Members).Scan(&claim.ID)
+			INSERT INTO claims (environment_id, whole_env, service_id, username, branch, purpose, source, started_at, expires_at, members)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
+			env.ID, claim.WholeEnv, serviceID, claim.Username, claim.Branch, claim.Purpose, claim.Source,
+			claim.StartedAt, claim.ExpiresAt, claim.Members).Scan(&claim.ID)
 		if isUniqueViolation(err) {
-			return &Error{Status: http.StatusConflict, Code: "env_held", Message: env.Name + " baru saja di-claim orang lain"}
+			return &Error{Status: http.StatusConflict, Code: "env_held", Message: claim.Scope(env.Name) + " baru saja di-claim orang lain"}
 		}
 		if err != nil {
 			return err
@@ -334,8 +560,8 @@ func (s *Service) Claim(ctx context.Context, actor, envName string, in ClaimInpu
 		if claim.ExpiresAt != nil {
 			until = claim.ExpiresAt.Format(time.RFC3339)
 		}
-		return audit(ctx, tx, actor, "claim", env.Name, fmt.Sprintf("until=%s branch=%s source=%s members=%s",
-			until, claim.Branch, claim.Source, strings.Join(claim.Members, ",")))
+		return audit(ctx, tx, actor, "claim", env.Name, fmt.Sprintf("scope=%s until=%s branch=%s source=%s members=%s",
+			claim.Scope(env.Name), until, claim.Branch, claim.Source, strings.Join(claim.Members, ",")))
 	})
 	if err != nil {
 		return nil, err
@@ -344,8 +570,8 @@ func (s *Service) Claim(ctx context.Context, actor, envName string, in ClaimInpu
 	return claim, nil
 }
 
-// Extend pushes the expiry of the actor's own claim by d, capped at MaxClaim from now.
-func (s *Service) Extend(ctx context.Context, actor, envName string, d time.Duration, isAdmin bool) (*Claim, error) {
+// Extend pushes the expiry of a claim by d, capped at MaxClaim from now (holder or admin).
+func (s *Service) Extend(ctx context.Context, actor string, claimID int64, d time.Duration, isAdmin bool) (*Claim, error) {
 	dur, err := s.checkDuration(d)
 	if err != nil {
 		return nil, err
@@ -353,22 +579,15 @@ func (s *Service) Extend(ctx context.Context, actor, envName string, d time.Dura
 	var claim *Claim
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		now := s.Now()
-		env, err := s.lockEnv(ctx, tx, envName)
+		env, cur, err := s.lockClaim(ctx, tx, claimID)
 		if err != nil {
 			return err
-		}
-		cur, err := s.openClaim(ctx, tx, env.ID, now)
-		if err != nil {
-			return err
-		}
-		if cur == nil {
-			return &Error{Status: http.StatusConflict, Code: "not_held", Message: env.Name + " tidak sedang di-claim"}
 		}
 		if !strings.EqualFold(cur.Username, actor) && !isAdmin {
-			return errForbidden("%s dipegang @%s, bukan kamu", env.Name, cur.Username)
+			return errForbidden("%s dipegang @%s, bukan kamu", cur.Scope(env.Name), cur.Username)
 		}
 		if cur.ExpiresAt == nil {
-			return errInvalid("claim %s tanpa batas waktu, tidak perlu di-extend", env.Name)
+			return errInvalid("claim %s tanpa batas waktu, tidak perlu di-extend", cur.Scope(env.Name))
 		}
 		newExp := cur.ExpiresAt.Add(dur)
 		if limit := now.Add(s.policy.MaxClaim); newExp.After(limit) {
@@ -379,32 +598,25 @@ func (s *Service) Extend(ctx context.Context, actor, envName string, d time.Dura
 		}
 		cur.ExpiresAt = &newExp
 		claim = cur
-		return audit(ctx, tx, actor, "extend", env.Name, "until="+newExp.Format(time.RFC3339))
+		return audit(ctx, tx, actor, "extend", env.Name, cur.Scope(env.Name)+" until="+newExp.Format(time.RFC3339))
 	})
 	return claim, err
 }
 
-func (s *Service) Release(ctx context.Context, actor, envName string, isAdmin bool) error {
+func (s *Service) Release(ctx context.Context, actor string, claimID int64, isAdmin bool) (*Claim, error) {
 	var released *Claim
 	var webhook string
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		now := s.Now()
-		env, err := s.lockEnv(ctx, tx, envName)
+		env, cur, err := s.lockClaim(ctx, tx, claimID)
 		if err != nil {
 			return err
 		}
 		webhook = env.Webhook
-		cur, err := s.openClaim(ctx, tx, env.ID, now)
-		if err != nil {
-			return err
-		}
-		if cur == nil {
-			return &Error{Status: http.StatusConflict, Code: "not_held", Message: env.Name + " tidak sedang di-claim"}
-		}
 		reason := "released"
 		if !strings.EqualFold(cur.Username, actor) {
 			if !isAdmin {
-				return errForbidden("%s dipegang @%s, bukan kamu", env.Name, cur.Username)
+				return errForbidden("%s dipegang @%s, bukan kamu", cur.Scope(env.Name), cur.Username)
 			}
 			reason = "admin"
 		}
@@ -413,13 +625,38 @@ func (s *Service) Release(ctx context.Context, actor, envName string, isAdmin bo
 			return err
 		}
 		released = cur
-		return audit(ctx, tx, actor, "release", env.Name, "holder="+cur.Username+" reason="+reason)
+		return audit(ctx, tx, actor, "release", env.Name, cur.Scope(env.Name)+" holder="+cur.Username+" reason="+reason)
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
-	s.emit(webhook, Event{Kind: EventReleased, Env: envName, Actor: actor, Claim: released})
-	return nil
+	s.emit(webhook, Event{Kind: EventReleased, Env: released.Env, Actor: actor, Claim: released})
+	return released, nil
+}
+
+// UpdateMembers replaces the member list of a claim (holder or admin only).
+func (s *Service) UpdateMembers(ctx context.Context, actor string, claimID int64, members []string, isAdmin bool) (*Claim, error) {
+	var claim *Claim
+	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		env, cur, err := s.lockClaim(ctx, tx, claimID)
+		if err != nil {
+			return err
+		}
+		if !strings.EqualFold(cur.Username, actor) && !isAdmin {
+			return errForbidden("hanya @%s atau admin yang bisa mengubah anggota", cur.Username)
+		}
+		clean, err := cleanMembers(cur.Username, members)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE claims SET members = $2 WHERE id = $1`, cur.ID, clean); err != nil {
+			return err
+		}
+		cur.Members = clean
+		claim = cur
+		return audit(ctx, tx, actor, "update_members", env.Name, cur.Scope(env.Name)+" "+strings.Join(clean, ","))
+	})
+	return claim, err
 }
 
 // ---------------------------------------------------------------- CI integration
@@ -441,10 +678,11 @@ type CICheckResult struct {
 	Claim   *Claim `json:"claim,omitempty"`
 }
 
-// CICheck decides whether user may deploy to env right now.
-//   - env held by user          → allowed
-//   - env free                  → auto-claimed for user with the default duration, allowed
-//   - env held by someone else  → denied, unless force is set by an admin
+// CICheck decides whether user may deploy project to env right now. The project (CI_PROJECT_PATH)
+// is the service; it is registered on first use.
+//   - env (or that service) held by user or a teammate → allowed
+//   - env and that service free                         → service auto-claimed for user, allowed
+//   - held by someone else (whole env or this service)  → denied, unless force is set by an admin
 func (s *Service) CICheck(ctx context.Context, in CICheckInput, isAdmin func(string) bool) (*CICheckResult, error) {
 	if in.Env == "" || in.User == "" {
 		return nil, errInvalid("env dan user wajib diisi")
@@ -456,11 +694,25 @@ func (s *Service) CICheck(ctx context.Context, in CICheckInput, isAdmin func(str
 	if !env.Active {
 		return nil, errForbidden("%s sedang dinonaktifkan", env.Name)
 	}
-	if c := env.Claim; c != nil {
+	var groupID int
+	if err := s.db.QueryRow(ctx, `SELECT group_id FROM environments WHERE id = $1`, env.ID).Scan(&groupID); err != nil {
+		return nil, err
+	}
+	service, err := s.serviceForProject(ctx, groupID, in.Project)
+	if err != nil {
+		return nil, err
+	}
+	serviceID := 0
+	if service != nil {
+		serviceID = service.ID
+	}
+
+	// Without a recognisable project the deploy can only proceed on an env nobody else holds.
+	if c := conflict(env.Claims, service == nil, serviceID); c != nil {
 		if c.CanDeploy(in.User) {
-			msg := fmt.Sprintf("%s dipegang @%s %s, lanjut deploy", env.Name, c.Username, c.Until())
+			msg := fmt.Sprintf("%s dipegang @%s %s, lanjut deploy", c.Scope(env.Name), c.Username, c.Until())
 			if !strings.EqualFold(c.Username, in.User) {
-				msg = fmt.Sprintf("@%s anggota tim di claim @%s pada %s, lanjut deploy", in.User, c.Username, env.Name)
+				msg = fmt.Sprintf("@%s anggota tim di claim @%s pada %s, lanjut deploy", in.User, c.Username, c.Scope(env.Name))
 			}
 			return &CICheckResult{Allowed: true, Action: "owned", Claim: c, Message: msg}, nil
 		}
@@ -471,21 +723,22 @@ func (s *Service) CICheck(ctx context.Context, in CICheckInput, isAdmin func(str
 			return nil, errForbidden("force deploy hanya untuk admin; %s", errHeld(env.Name, c).Message)
 		}
 		if err := s.auditNow(ctx, in.User, "force_deploy", env.Name,
-			fmt.Sprintf("holder=%s ref=%s pipeline=%s", c.Username, in.Ref, in.PipelineURL)); err != nil {
+			fmt.Sprintf("scope=%s holder=%s ref=%s pipeline=%s", c.Scope(env.Name), c.Username, in.Ref, in.PipelineURL)); err != nil {
 			return nil, err
 		}
 		s.emit(s.groupWebhook(ctx, env.Group), Event{Kind: EventForced, Env: env.Name, Actor: in.User, Claim: c,
 			Ref: in.Ref, PipelineURL: in.PipelineURL})
 		return &CICheckResult{Allowed: true, Action: "forced", Claim: c,
-			Message: fmt.Sprintf("FORCE deploy oleh @%s ke %s yang dipegang @%s", in.User, env.Name, c.Username)}, nil
+			Message: fmt.Sprintf("FORCE deploy oleh @%s ke %s yang dipegang @%s", in.User, c.Scope(env.Name), c.Username)}, nil
 	}
 
-	claim, err := s.Claim(ctx, in.User, env.Name, ClaimInput{Branch: in.Ref, Purpose: "auto-claim dari pipeline", Source: "ci"})
+	claim, err := s.Claim(ctx, in.User, env.Name, ClaimInput{ServiceID: serviceID, WholeEnv: service == nil,
+		Branch: in.Ref, Purpose: "auto-claim dari pipeline", Source: "ci"})
 	if err != nil {
 		return nil, err
 	}
 	return &CICheckResult{Allowed: true, Action: "auto_claimed", Claim: claim,
-		Message: fmt.Sprintf("%s kosong, otomatis di-claim untuk @%s %s", env.Name, in.User, claim.Until())}, nil
+		Message: fmt.Sprintf("%s kosong, otomatis di-claim untuk @%s %s", claim.Scope(env.Name), in.User, claim.Until())}, nil
 }
 
 type DeploymentInput struct {
@@ -532,110 +785,61 @@ func (s *Service) RecordDeployment(ctx context.Context, in DeploymentInput) (*De
 // It is safe to run from several replicas at once.
 func (s *Service) Sweep(ctx context.Context) error {
 	now := s.Now()
-
-	rows, err := s.db.Query(ctx, `
-		UPDATE claims c SET released_at = c.expires_at, release_reason = 'expired'
-		FROM environments e JOIN groups g ON g.id = e.group_id
-		WHERE e.id = c.environment_id AND c.released_at IS NULL AND c.expires_at <= $1
-		RETURNING e.name, g.teams_webhook_url, c.username, c.branch, c.expires_at`, now)
-	if err != nil {
-		return err
-	}
+	const returning = `RETURNING e.name, g.teams_webhook_url, c.username, c.branch, c.expires_at, c.started_at, c.purpose,
+		c.whole_env, (SELECT name FROM services WHERE id = c.service_id)`
 	type hit struct {
 		env, webhook string
 		claim        Claim
 	}
 	collect := func(r pgx.CollectableRow) (hit, error) {
 		var h hit
-		err := r.Scan(&h.env, &h.webhook, &h.claim.Username, &h.claim.Branch, &h.claim.ExpiresAt)
+		var svc *string
+		err := r.Scan(&h.env, &h.webhook, &h.claim.Username, &h.claim.Branch, &h.claim.ExpiresAt, &h.claim.StartedAt,
+			&h.claim.Purpose, &h.claim.WholeEnv, &svc)
+		if svc != nil {
+			h.claim.Service = &ServiceRef{Name: *svc}
+		}
+		h.claim.Env = h.env
+		h.claim.normalize()
 		return h, err
 	}
-	expired, err := pgx.CollectRows(rows, collect)
-	if err != nil {
-		return err
-	}
-	for _, h := range expired {
-		c := h.claim
-		s.emit(h.webhook, Event{Kind: EventExpired, Env: h.env, Actor: c.Username, Claim: &c})
+	run := func(kind EventKind, sql string, args ...any) error {
+		rows, err := s.db.Query(ctx, sql+" "+returning, args...)
+		if err != nil {
+			return err
+		}
+		hits, err := pgx.CollectRows(rows, collect)
+		if err != nil {
+			return err
+		}
+		for _, h := range hits {
+			c := h.claim
+			s.emit(h.webhook, Event{Kind: kind, Env: h.env, Actor: c.Username, Claim: &c})
+		}
+		return nil
 	}
 
-	rows, err = s.db.Query(ctx, `
+	if err := run(EventExpired, `
+		UPDATE claims c SET released_at = c.expires_at, release_reason = 'expired'
+		FROM environments e JOIN groups g ON g.id = e.group_id
+		WHERE e.id = c.environment_id AND c.released_at IS NULL AND c.expires_at <= $1`, now); err != nil {
+		return err
+	}
+	if err := run(EventExpiring, `
 		UPDATE claims c SET reminded_at = $1
 		FROM environments e JOIN groups g ON g.id = e.group_id
 		WHERE e.id = c.environment_id AND c.released_at IS NULL AND c.reminded_at IS NULL
-		  AND c.expires_at > $1 AND c.expires_at <= $2
-		RETURNING e.name, g.teams_webhook_url, c.username, c.branch, c.expires_at`, now, now.Add(s.policy.ReminderBefore))
-	if err != nil {
+		  AND c.expires_at > $1 AND c.expires_at <= $2`, now, now.Add(s.policy.ReminderBefore)); err != nil {
 		return err
 	}
-	expiring, err := pgx.CollectRows(rows, collect)
-	if err != nil {
-		return err
-	}
-	for _, h := range expiring {
-		c := h.claim
-		s.emit(h.webhook, Event{Kind: EventExpiring, Env: h.env, Actor: c.Username, Claim: &c})
-	}
-
 	if s.policy.IndefiniteReminder <= 0 {
 		return nil
 	}
-	rows, err = s.db.Query(ctx, `
+	return run(EventStillHeld, `
 		UPDATE claims c SET reminded_at = $1
 		FROM environments e JOIN groups g ON g.id = e.group_id
 		WHERE e.id = c.environment_id AND c.released_at IS NULL AND c.expires_at IS NULL
-		  AND COALESCE(c.reminded_at, c.started_at) <= $2
-		RETURNING e.name, g.teams_webhook_url, c.username, c.branch, c.started_at, c.purpose`,
-		now, now.Add(-s.policy.IndefiniteReminder))
-	if err != nil {
-		return err
-	}
-	stillHeld, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (hit, error) {
-		var h hit
-		err := r.Scan(&h.env, &h.webhook, &h.claim.Username, &h.claim.Branch, &h.claim.StartedAt, &h.claim.Purpose)
-		return h, err
-	})
-	if err != nil {
-		return err
-	}
-	for _, h := range stillHeld {
-		c := h.claim
-		c.normalize()
-		s.emit(h.webhook, Event{Kind: EventStillHeld, Env: h.env, Actor: c.Username, Claim: &c})
-	}
-	return nil
-}
-
-// UpdateMembers replaces the member list of the actor's claim on env (holder or admin only).
-func (s *Service) UpdateMembers(ctx context.Context, actor, envName string, members []string, isAdmin bool) (*Claim, error) {
-	var claim *Claim
-	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		env, err := s.lockEnv(ctx, tx, envName)
-		if err != nil {
-			return err
-		}
-		cur, err := s.openClaim(ctx, tx, env.ID, s.Now())
-		if err != nil {
-			return err
-		}
-		if cur == nil {
-			return &Error{Status: http.StatusConflict, Code: "not_held", Message: env.Name + " tidak sedang di-claim"}
-		}
-		if !strings.EqualFold(cur.Username, actor) && !isAdmin {
-			return errForbidden("hanya @%s atau admin yang bisa mengubah anggota", cur.Username)
-		}
-		clean, err := cleanMembers(cur.Username, members)
-		if err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `UPDATE claims SET members = $2 WHERE id = $1`, cur.ID, clean); err != nil {
-			return err
-		}
-		cur.Members = clean
-		claim = cur
-		return audit(ctx, tx, actor, "update_members", env.Name, strings.Join(clean, ","))
-	})
-	return claim, err
+		  AND COALESCE(c.reminded_at, c.started_at) <= $2`, now, now.Add(-s.policy.IndefiniteReminder))
 }
 
 func (s *Service) RunSweeper(ctx context.Context, every time.Duration) {

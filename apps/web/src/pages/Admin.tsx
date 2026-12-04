@@ -1,9 +1,9 @@
 import { useMemo, useState, type CSSProperties, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
-import { useCreateEnvironment, useEnvironments, useGroups, useUpdateEnvironment, useUpsertGroup } from '../api/queries'
+import { useCreateEnvironment, useCreateService, useDeleteService, useEnvironments, useGroups, useServices, useUpdateEnvironment, useUpsertGroup } from '../api/queries'
 import type { Environment, Group } from '../api/types'
 import { Avatar } from '../components/Avatar'
-import { PlusIcon, SearchIcon, ServerIcon, UsersIcon } from '../components/icons'
+import { PlusIcon, SearchIcon, ServerIcon, UsersIcon, XIcon } from '../components/icons'
 import { Modal } from '../components/Modal'
 import { useToast } from '../components/Toast'
 import { Truncate } from '../components/Truncate'
@@ -191,7 +191,86 @@ function GroupPanel({
           ))}
         </ul>
       )}
+      <ServicesList group={group} />
     </section>
+  )
+}
+
+/** The group's services (GitLab projects). Pipelines add theirs on first deploy; admins can add or remove. */
+function ServicesList({ group }: { group: Group }) {
+  const services = useServices(group.slug)
+  const create = useCreateService()
+  const remove = useDeleteService()
+  const toast = useToast()
+  const [project, setProject] = useState('')
+
+  function add(e: FormEvent) {
+    e.preventDefault()
+    create.mutate(
+      { group: group.slug, project },
+      {
+        onSuccess: (sv) => {
+          toast(`Service ${sv.name} ditambahkan ke ${group.name}`)
+          setProject('')
+        },
+      },
+    )
+  }
+
+  return (
+    <div className="border-t border-base-content/8 bg-base-content/[0.015] px-5 py-4">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h4 className="flex items-center gap-2 text-sm font-semibold">
+          <ServerIcon width={15} height={15} /> Service
+          <span className="font-normal text-base-content/50">{services.data?.length ?? 0}</span>
+        </h4>
+        <p className="text-xs text-base-content/50">Otomatis terdaftar saat pertama kali di-deploy lewat pipeline.</p>
+      </div>
+      {services.data && services.data.length > 0 && (
+        <ul className="mt-3 flex flex-wrap gap-2">
+          {services.data.map((sv) => (
+            <li
+              key={sv.id}
+              className="flex max-w-full items-center gap-2 rounded-field border border-base-content/10 bg-base-100 py-1 pr-1 pl-2.5"
+              title={sv.project}
+            >
+              <div className="min-w-0">
+                <Truncate text={sv.name} className="text-sm font-medium" />
+                <Truncate text={sv.project} className="font-mono text-[11px] text-base-content/50" />
+              </div>
+              {sv.source === 'ci' && <span className="shrink-0 rounded bg-base-content/8 px-1.5 text-[11px] text-base-content/60">CI</span>}
+              <button
+                className="grid size-7 shrink-0 place-items-center rounded-full text-base-content/45 hover:bg-error/10 hover:text-error"
+                aria-label={`Hapus service ${sv.name}`}
+                disabled={remove.isPending}
+                onClick={() => {
+                  if (confirm(`Hapus service ${sv.name}? Riwayat claim lamanya tetap ada.`))
+                    remove.mutate(sv.id, {
+                      onSuccess: () => toast(`Service ${sv.name} dihapus`, 'info'),
+                      onError: (err) => toast(err.message, 'error'),
+                    })
+                }}
+              >
+                <XIcon width={13} height={13} />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <form onSubmit={add} className="mt-3 flex gap-2">
+        <input
+          className="input input-sm h-9 min-w-0 flex-1 font-mono"
+          value={project}
+          onChange={(e) => setProject(e.target.value)}
+          placeholder={`${group.slug}/backend/payment-svc`}
+          aria-label={`Project GitLab baru untuk ${group.name}`}
+        />
+        <button className="btn btn-sm h-9 border-base-300 bg-base-100 hover:border-base-content/30 hover:bg-base-200" disabled={!project.trim() || create.isPending}>
+          <PlusIcon width={14} height={14} /> Service
+        </button>
+      </form>
+      {create.error && <p className="mt-2 text-sm text-error">{create.error.message}</p>}
+    </div>
   )
 }
 
@@ -202,7 +281,7 @@ function EnvRow({ env }: { env: Environment }) {
 
   function toggleActive() {
     const next = !env.active
-    if (!next && env.claim && !confirm(`${env.name} sedang dipakai @${env.claim.username}. Tetap nonaktifkan? Claim-nya tidak dilepas.`)) return
+    if (!next && env.claims.length && !confirm(`${env.name} sedang dipakai @${env.claims.map((c) => c.username).join(', @')}. Tetap nonaktifkan? Claim-nya tidak dilepas.`)) return
     update.mutate(
       { name: env.name, active: next },
       { onSuccess: () => toast(`${env.name} ${next ? 'diaktifkan' : 'dinonaktifkan'}`, next ? 'success' : 'info') },
@@ -222,12 +301,12 @@ function EnvRow({ env }: { env: Environment }) {
         <Truncate text={`ns/${env.namespace}`} className="font-mono text-xs text-base-content/50" />
         <p className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-base-content/55 md:hidden">
           <span
-            className={`size-1.5 shrink-0 rounded-full ${env.claim ? 'bg-error' : env.active ? 'bg-success' : 'bg-base-content/30'}`}
+            className={`size-1.5 shrink-0 rounded-full ${env.claims.length ? 'bg-error' : env.active ? 'bg-success' : 'bg-base-content/30'}`}
             aria-hidden
           />
           <span className="truncate">
-            {env.claim
-              ? `@${env.claim.username} · ${env.claim.expiresAt ? `s/d ${clock(env.claim.expiresAt)}` : 'tanpa batas'}`
+            {env.claims.length
+              ? env.claims.map((c) => `${c.wholeEnv ? '' : `${c.service?.name}: `}@${c.username}`).join(' · ')
               : env.active
                 ? 'Kosong'
                 : 'Nonaktif'}
@@ -240,17 +319,23 @@ function EnvRow({ env }: { env: Environment }) {
       </div>
 
       <div className="hidden min-w-0 md:block">
-        {env.claim ? (
-          <div className="flex min-w-0 items-center gap-2">
-            <Avatar username={env.claim.username} size="sm" />
-            <div className="min-w-0">
-              <Truncate text={`@${env.claim.username}`} className="text-sm" />
-              <p className="truncate text-xs text-base-content/50">
-                {env.claim.expiresAt ? `s/d ${clock(env.claim.expiresAt)}` : 'tanpa batas'}
-                {env.claim.expiresAt && new Date(env.claim.expiresAt).getTime() < now ? ' (habis)' : ''}
-              </p>
-            </div>
-          </div>
+        {env.claims.length ? (
+          <ul className="space-y-1.5">
+            {env.claims.slice(0, 3).map((c) => (
+              <li key={c.id} className="flex min-w-0 items-center gap-2">
+                <Avatar username={c.username} size="sm" />
+                <div className="min-w-0">
+                  <Truncate text={`@${c.username}`} className="text-sm" />
+                  <p className="truncate text-xs text-base-content/50">
+                    {c.wholeEnv ? 'seluruh env' : c.service?.name} ·{' '}
+                    {c.expiresAt ? `s/d ${clock(c.expiresAt)}` : 'tanpa batas'}
+                    {c.expiresAt && new Date(c.expiresAt).getTime() < now ? ' (habis)' : ''}
+                  </p>
+                </div>
+              </li>
+            ))}
+            {env.claims.length > 3 && <li className="text-xs text-base-content/50">+{env.claims.length - 3} lainnya</li>}
+          </ul>
         ) : (
           <span className="flex items-center gap-1.5 text-sm text-base-content/55">
             <span className={`size-2 rounded-full ${env.active ? 'bg-success' : 'bg-base-content/30'}`} aria-hidden />

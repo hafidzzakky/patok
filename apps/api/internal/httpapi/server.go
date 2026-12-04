@@ -8,27 +8,33 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/gofiber/fiber/v2/middleware/logger"
 	"github.com/gofiber/fiber/v2/middleware/recover"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/hafidzzakky/patok/apps/api/internal/auth"
+	"github.com/hafidzzakky/patok/apps/api/internal/gitlab"
 	"github.com/hafidzzakky/patok/apps/api/internal/patok"
 )
 
 type Server struct {
 	svc  *patok.Service
 	auth *auth.Auth
+	gl   *gitlab.Client
+	db   *pgxpool.Pool
 }
 
-func New(svc *patok.Service, a *auth.Auth, webDir string) *fiber.App {
+func New(svc *patok.Service, a *auth.Auth, gl *gitlab.Client, db *pgxpool.Pool, webDir string) *fiber.App {
 	app := fiber.New(fiber.Config{ErrorHandler: errorHandler, DisableStartupMessage: true})
 	app.Use(recover.New())
 	app.Use(logger.New(logger.Config{Next: func(c *fiber.Ctx) bool { return c.Path() == "/healthz" }}))
 
-	s := &Server{svc: svc, auth: a}
+	s := &Server{svc: svc, auth: a, gl: gl, db: db}
 	app.Get("/healthz", func(c *fiber.Ctx) error { return c.SendString("ok") })
 	a.Routes(app)
 
@@ -39,11 +45,17 @@ func New(svc *patok.Service, a *auth.Auth, webDir string) *fiber.App {
 	api.Get("/environments/:name", s.getEnv)
 	api.Get("/environments/:name/history", s.history)
 	api.Post("/environments/:name/claim", s.claim)
-	api.Post("/environments/:name/extend", s.extend)
-	api.Post("/environments/:name/release", s.release)
-	api.Put("/environments/:name/members", s.members)
+	api.Post("/claims/:id/extend", s.extend)
+	api.Post("/claims/:id/release", s.release)
+	api.Put("/claims/:id/members", s.members)
+	api.Get("/services", s.listServices)
+	api.Get("/users", s.listUsers)
+	api.Get("/gitlab/users", s.searchUsers)
+	api.Get("/gitlab/branches", s.searchBranches)
 
 	admin := api.Group("/admin", a.RequireAdmin)
+	admin.Post("/services", s.createService)
+	admin.Delete("/services/:id", s.deleteService)
 	admin.Put("/groups/:slug", s.upsertGroup)
 	admin.Post("/environments", s.createEnv)
 	admin.Patch("/environments/:name", s.updateEnv)
@@ -143,6 +155,8 @@ func (s *Server) history(c *fiber.Ctx) error {
 type claimBody struct {
 	DurationMinutes int      `json:"durationMinutes"`
 	Indefinite      bool     `json:"indefinite"`
+	ServiceID       int      `json:"serviceId"`
+	WholeEnv        bool     `json:"wholeEnv"`
 	Branch          string   `json:"branch"`
 	Purpose         string   `json:"purpose"`
 	Members         []string `json:"members"`
@@ -155,6 +169,7 @@ func (s *Server) claim(c *fiber.Ctx) error {
 	}
 	cl, err := s.svc.Claim(c.Context(), auth.CurrentUser(c).Username, c.Params("name"), patok.ClaimInput{
 		Duration: time.Duration(b.DurationMinutes) * time.Minute, Indefinite: b.Indefinite,
+		ServiceID: b.ServiceID, WholeEnv: b.WholeEnv,
 		Branch: b.Branch, Purpose: b.Purpose, Members: b.Members, Source: "web",
 	})
 	if err != nil {
@@ -163,13 +178,25 @@ func (s *Server) claim(c *fiber.Ctx) error {
 	return c.Status(http.StatusCreated).JSON(cl)
 }
 
+func claimID(c *fiber.Ctx) (int64, error) {
+	id, err := strconv.ParseInt(c.Params("id"), 10, 64)
+	if err != nil || id <= 0 {
+		return 0, bad("id claim tidak valid")
+	}
+	return id, nil
+}
+
 func (s *Server) extend(c *fiber.Ctx) error {
+	id, err := claimID(c)
+	if err != nil {
+		return err
+	}
 	var b claimBody
 	if err := c.BodyParser(&b); err != nil {
 		return bad("body tidak valid")
 	}
 	u := auth.CurrentUser(c)
-	cl, err := s.svc.Extend(c.Context(), u.Username, c.Params("name"), time.Duration(b.DurationMinutes)*time.Minute, u.IsAdmin)
+	cl, err := s.svc.Extend(c.Context(), u.Username, id, time.Duration(b.DurationMinutes)*time.Minute, u.IsAdmin)
 	if err != nil {
 		return err
 	}
@@ -177,14 +204,23 @@ func (s *Server) extend(c *fiber.Ctx) error {
 }
 
 func (s *Server) release(c *fiber.Ctx) error {
-	u := auth.CurrentUser(c)
-	if err := s.svc.Release(c.Context(), u.Username, c.Params("name"), u.IsAdmin); err != nil {
+	id, err := claimID(c)
+	if err != nil {
 		return err
 	}
-	return c.SendStatus(http.StatusNoContent)
+	u := auth.CurrentUser(c)
+	cl, err := s.svc.Release(c.Context(), u.Username, id, u.IsAdmin)
+	if err != nil {
+		return err
+	}
+	return c.JSON(cl)
 }
 
 func (s *Server) members(c *fiber.Ctx) error {
+	id, err := claimID(c)
+	if err != nil {
+		return err
+	}
 	var b struct {
 		Members []string `json:"members"`
 	}
@@ -192,11 +228,101 @@ func (s *Server) members(c *fiber.Ctx) error {
 		return bad("body tidak valid")
 	}
 	u := auth.CurrentUser(c)
-	cl, err := s.svc.UpdateMembers(c.Context(), u.Username, c.Params("name"), b.Members, u.IsAdmin)
+	cl, err := s.svc.UpdateMembers(c.Context(), u.Username, id, b.Members, u.IsAdmin)
 	if err != nil {
 		return err
 	}
 	return c.JSON(cl)
+}
+
+// ---------------------------------------------------------------- services & people
+
+func (s *Server) listServices(c *fiber.Ctx) error {
+	list, err := s.svc.ListServices(c.Context(), c.Query("group"))
+	if err != nil {
+		return err
+	}
+	return c.JSON(list)
+}
+
+func (s *Server) createService(c *fiber.Ctx) error {
+	var in patok.ServiceInput
+	if err := c.BodyParser(&in); err != nil {
+		return bad("body tidak valid")
+	}
+	sv, err := s.svc.CreateService(c.Context(), auth.CurrentUser(c).Username, in)
+	if err != nil {
+		return err
+	}
+	return c.Status(http.StatusCreated).JSON(sv)
+}
+
+func (s *Server) deleteService(c *fiber.Ctx) error {
+	id, err := strconv.Atoi(c.Params("id"))
+	if err != nil {
+		return bad("id service tidak valid")
+	}
+	if err := s.svc.DeleteService(c.Context(), auth.CurrentUser(c).Username, id); err != nil {
+		return err
+	}
+	return c.SendStatus(http.StatusNoContent)
+}
+
+// listUsers returns everyone Patok knows (names and GitLab avatars), for showing people.
+func (s *Server) listUsers(c *fiber.Ctx) error {
+	users, err := gitlab.KnownUsers(c.Context(), s.db, "", 2000)
+	if err != nil {
+		return err
+	}
+	return c.JSON(users)
+}
+
+// lookupResult tells the UI where results came from: "gitlab" (live search as the user) or
+// "patok" (people/branches Patok has already seen), and whether signing in again would enable GitLab.
+type lookupResult[T any] struct {
+	Items        []T    `json:"items"`
+	Source       string `json:"source"`
+	NeedsRelogin bool   `json:"needsRelogin"`
+}
+
+func (s *Server) searchUsers(c *fiber.Ctx) error {
+	q := strings.TrimSpace(c.Query("search"))
+	u := auth.CurrentUser(c)
+	if len(q) >= 2 {
+		found, err := s.gl.SearchUsers(c.Context(), u.Username, q)
+		if err == nil {
+			_ = gitlab.RememberUsers(c.Context(), s.db, found...)
+			return c.JSON(lookupResult[gitlab.User]{Items: found, Source: "gitlab"})
+		}
+		if !errors.Is(err, gitlab.ErrNoToken) {
+			slog.Warn("gitlab user search failed", "err", err)
+		}
+	}
+	known, err := gitlab.KnownUsers(c.Context(), s.db, q, 12)
+	if err != nil {
+		return err
+	}
+	return c.JSON(lookupResult[gitlab.User]{Items: known, Source: "patok", NeedsRelogin: s.auth.OAuthConfig() != nil})
+}
+
+func (s *Server) searchBranches(c *fiber.Ctx) error {
+	project := strings.Trim(c.Query("project"), "/")
+	q := strings.TrimSpace(c.Query("search"))
+	if project == "" {
+		return bad("project wajib diisi")
+	}
+	found, err := s.gl.SearchBranches(c.Context(), auth.CurrentUser(c).Username, project, q)
+	if err == nil {
+		return c.JSON(lookupResult[string]{Items: found, Source: "gitlab"})
+	}
+	if !errors.Is(err, gitlab.ErrNoToken) {
+		slog.Warn("gitlab branch search failed", "project", project, "err", err)
+	}
+	recent, err := gitlab.RecentBranches(c.Context(), s.db, project, q)
+	if err != nil {
+		return err
+	}
+	return c.JSON(lookupResult[string]{Items: recent, Source: "patok", NeedsRelogin: s.auth.OAuthConfig() != nil})
 }
 
 // ---------------------------------------------------------------- admin routes
