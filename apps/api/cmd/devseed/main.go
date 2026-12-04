@@ -61,6 +61,15 @@ func run() error {
 		_, err := svc.ClaimMany(ctx, user, env, in)
 		return err
 	}
+	merged := func(project, branch string) error {
+		_, err := svc.ReleaseMerged(ctx, patok.MergeInput{Project: project, Branch: branch, MergedBy: "lead",
+			URL: "https://gitlab.example/" + project + "/-/merge_requests/42", Ref: "!42"})
+		return err
+	}
+	queue := func(user, env string, serviceID int) error {
+		_, err := svc.JoinQueue(ctx, user, env, serviceID, serviceID == 0)
+		return err
+	}
 	deploy := func(user, env, ref, project, status string) error {
 		_, err := svc.RecordDeployment(ctx, patok.DeploymentInput{
 			Env: env, User: user, Ref: ref, SHA: fmt.Sprintf("%x", time.Now().UnixNano())[:12],
@@ -115,6 +124,14 @@ func run() error {
 		deploy("andi", "dev-002", "develop", "minerva/backend/cart-svc", "success"),
 		deploy("hana", "dev-002", "feat/coupon-v1", "minerva/backend/payment-svc", "success"),
 		deploy("fajar", "dev-005", "v2.3.0", "minerva/backend/cart-svc", "success"),
+		// A finished feature: its MR was merged, so the claim was released automatically.
+		claim("fajar", "dev-004", patok.ClaimInput{ServiceID: services["minerva/backend/cart-svc"],
+			Branch: "feat/coupon-v2", Purpose: "auto-claim dari pipeline", Source: "ci"}),
+		deploy("fajar", "dev-004", "feat/coupon-v2", "minerva/backend/cart-svc", "success"),
+		merged("minerva/backend/cart-svc", "feat/coupon-v2"),
+		// People waiting: budi for citra's whole dev-001, hana for dimas' payment-svc on dev-003.
+		queue("budi", "dev-001", 0),
+		queue("hana", "dev-003", services["minerva/backend/payment-svc"]),
 		claim("lead", "dev-eva-001", patok.ClaimInput{WholeEnv: true, Duration: 8 * time.Hour, Branch: "release/2.14",
 			Purpose: "Regression test sebelum rilis"}),
 		claim("eka", "dev-eva-002", patok.ClaimInput{ServiceID: services["eva/backend/ledger-service"], Indefinite: true,

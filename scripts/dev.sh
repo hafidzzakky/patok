@@ -63,6 +63,7 @@ common_env=(
   CI_TOKEN="dev-ci-token"
   ADMIN_USERS="$ADMIN_USERS"
   TEAMS_WEBHOOK_URL="log"
+  GITLAB_WEBHOOK_SECRET="dev-webhook-secret"
   TZ="${TZ:-Asia/Jakarta}"
 )
 

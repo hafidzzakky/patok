@@ -75,6 +75,9 @@ func (t *Teams) message(ev patok.Event) map[string]any {
 	if ev.PipelineURL != "" {
 		actions = append(actions, map[string]any{"type": "Action.OpenUrl", "title": "Lihat pipeline", "url": ev.PipelineURL})
 	}
+	if ev.LinkURL != "" {
+		actions = append(actions, map[string]any{"type": "Action.OpenUrl", "title": ev.LinkTitle, "url": ev.LinkURL})
+	}
 	return map[string]any{
 		"type": "message",
 		"attachments": []any{map[string]any{
@@ -129,6 +132,21 @@ func describe(ev patok.Event) (title, color string, facts []map[string]string) {
 			t = fmt.Sprintf("✅ %s dilepas paksa oleh @%s (sebelumnya @%s)", scope, ev.Actor, ev.Claim.Username)
 		}
 		return t, "Good", nil
+	case patok.EventQueueTurn:
+		// Ref carries the scope the person waited for ("dev-003 (payment-svc)").
+		return fmt.Sprintf("🔔 @%s, %s sudah kosong dan kamu antrean pertama. Claim sekarang di Patok (giliranmu %d menit).",
+			ev.Actor, ev.Ref, int(patok.QueueTurn.Minutes())), "Accent", nil
+	case patok.EventMerged:
+		holder := "-"
+		if ev.Claim != nil {
+			holder = "@" + ev.Claim.Username
+		}
+		mr := ev.Ref
+		if mr == "" {
+			mr = "MR"
+		}
+		return fmt.Sprintf("✅ %s dilepas otomatis: %s (%s) sudah di-merge", scope, mr, branch()), "Good",
+			[]map[string]string{fact("Pemegang claim", holder), fact("Di-merge oleh", "@"+orDash(ev.Actor))}
 	case patok.EventExpired:
 		return fmt.Sprintf("⌛ Claim @%s di %s habis, sekarang kosong", ev.Actor, scope), "Good", nil
 	case patok.EventExpiring:
@@ -165,4 +183,11 @@ func describe(ev patok.Event) (title, color string, facts []map[string]string) {
 			[]map[string]string{fact("Pemegang claim", holder), fact("Ref", ev.Ref)}
 	}
 	return string(ev.Kind) + " " + ev.Env, "Default", nil
+}
+
+func orDash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
 }

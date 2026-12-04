@@ -688,3 +688,175 @@ func TestRunningVersions(t *testing.T) {
 		}
 	}
 }
+
+func TestServiceKind(t *testing.T) {
+	svc, _, _ := setup(t)
+	ctx := context.Background()
+	cases := map[string]string{
+		"minerva/backend/payment-svc": "be", "minerva/frontend/web-portal": "fe",
+		"eva/eva-web": "fe", "eva/ledger-service": "be", "eva/tools/migrator": "other",
+	}
+	for project, want := range cases {
+		sv, err := svc.CreateService(ctx, "lead", patok.ServiceInput{Group: "minerva", Project: project})
+		if err != nil || sv.Kind != want {
+			t.Fatalf("%s: kind %q, want %q (%v)", project, sv.Kind, want, err)
+		}
+	}
+	// CI-registered services are guessed too; admins can correct the guess.
+	res, err := svc.CICheck(ctx, patok.CICheckInput{Env: "dev-001", User: "andi", Project: "minerva/frontend/admin-console"}, func(string) bool { return false })
+	if err != nil || res.Claim.Service.Kind != "fe" {
+		t.Fatalf("ci service kind: %+v %v", res, err)
+	}
+	be := "be"
+	up, err := svc.UpdateService(ctx, "lead", res.Claim.Service.ID, patok.ServiceUpdate{Kind: &be})
+	if err != nil || up.Kind != "be" {
+		t.Fatalf("update kind: %+v %v", up, err)
+	}
+	bad := "mobile"
+	if _, err := svc.UpdateService(ctx, "lead", up.ID, patok.ServiceUpdate{Kind: &bad}); code(err) != "invalid" {
+		t.Fatalf("bad kind: %v", err)
+	}
+}
+
+func TestQueue(t *testing.T) {
+	svc, clk, rec := setup(t)
+	ctx := context.Background()
+	pay, _ := svc.CreateService(ctx, "lead", patok.ServiceInput{Group: "minerva", Project: "minerva/backend/payment-svc"})
+	cart, _ := svc.CreateService(ctx, "lead", patok.ServiceInput{Group: "minerva", Project: "minerva/backend/cart-svc"})
+
+	if _, err := svc.JoinQueue(ctx, "budi", "dev-001", pay.ID, false); code(err) != "free" {
+		t.Fatalf("queue for a free service: %v", err)
+	}
+	if _, err := svc.Claim(ctx, "andi", "dev-001", patok.ClaimInput{ServiceID: pay.ID, Duration: time.Hour, Members: []string{"hana"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.JoinQueue(ctx, "hana", "dev-001", pay.ID, false); code(err) != "already_yours" {
+		t.Fatalf("member queues: %v", err)
+	}
+	b, err := svc.JoinQueue(ctx, "budi", "dev-001", pay.ID, false)
+	if err != nil || b.Position != 1 {
+		t.Fatalf("budi joins: %+v %v", b, err)
+	}
+	if _, err := svc.JoinQueue(ctx, "budi", "dev-001", pay.ID, false); code(err) != "already_queued" {
+		t.Fatalf("double join: %v", err)
+	}
+	c, _ := svc.JoinQueue(ctx, "citra", "dev-001", pay.ID, false)
+	d, _ := svc.JoinQueue(ctx, "dimas", "dev-001", 0, true) // waits for the whole env
+	if c.Position != 2 || d.Position != 1 {
+		t.Fatalf("positions: citra %d, dimas %d", c.Position, d.Position)
+	}
+	// Someone else's claim on another service doesn't help dimas (whole env).
+	if _, err := svc.Claim(ctx, "eka", "dev-001", patok.ClaimInput{ServiceID: cart.ID}); err != nil {
+		t.Fatal(err)
+	}
+	e, _ := svc.GetEnvironment(ctx, "dev-001")
+	if len(e.Queue) != 3 || e.Queue[0].Username != "budi" {
+		t.Fatalf("env queue: %+v", e.Queue)
+	}
+
+	turns := func() []string {
+		time.Sleep(50 * time.Millisecond)
+		rec.mu.Lock()
+		defer rec.mu.Unlock()
+		var out []string
+		for _, ev := range rec.events {
+			if ev.Kind == patok.EventQueueTurn {
+				out = append(out, ev.Actor+" "+ev.Ref)
+			}
+		}
+		return out
+	}
+	// andi releases payment-svc: only budi (first) is told; citra waits for her turn.
+	if err := releaseEnvService(ctx, svc, "andi", "dev-001"); err != nil {
+		t.Fatal(err)
+	}
+	if got := turns(); len(got) != 1 || got[0] != "budi dev-001 (payment-svc)" {
+		t.Fatalf("turns after release: %v", got)
+	}
+	if err := svc.Sweep(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := turns(); len(got) != 1 {
+		t.Fatalf("citra told during budi's turn: %v", got)
+	}
+	// budi didn't claim in time: after the turn, citra is told.
+	clk.add(patok.QueueTurn + time.Minute)
+	if err := svc.Sweep(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := turns(); len(got) != 2 || got[1] != "citra dev-001 (payment-svc)" {
+		t.Fatalf("turns after budi's turn: %v", got)
+	}
+	// Claiming closes your own entry; leaving works for its owner only.
+	if _, err := svc.Claim(ctx, "citra", "dev-001", patok.ClaimInput{ServiceID: pay.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.LeaveQueue(ctx, "budi", d.ID, false); code(err) != "not_found" {
+		t.Fatalf("budi removes dimas: %v", err)
+	}
+	if err := svc.LeaveQueue(ctx, "dimas", d.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if e, _ := svc.GetEnvironment(ctx, "dev-001"); len(e.Queue) != 0 {
+		t.Fatalf("queue should be empty: %+v", e.Queue)
+	}
+}
+
+func releaseEnvService(ctx context.Context, svc *patok.Service, holder, env string) error {
+	_, err := svc.ReleaseSession(ctx, holder, env, "", false)
+	return err
+}
+
+func TestReleaseMerged(t *testing.T) {
+	svc, _, rec := setup(t)
+	ctx := context.Background()
+	pay, _ := svc.CreateService(ctx, "lead", patok.ServiceInput{Group: "minerva", Project: "minerva/backend/payment-svc"})
+	cart, _ := svc.CreateService(ctx, "lead", patok.ServiceInput{Group: "minerva", Project: "minerva/backend/cart-svc"})
+	must := func(_ any, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	// feat/refund on payment-svc in two envs, plus cart-svc on the same branch and payment-svc on another.
+	must(svc.ClaimMany(ctx, "andi", "dev-001", patok.ClaimInput{ServiceIDs: []int{pay.ID, cart.ID}, Branch: "feat/refund", Indefinite: true, Purpose: "x"}))
+	must(svc.Claim(ctx, "andi", "dev-002", patok.ClaimInput{ServiceID: pay.ID, Branch: "feat/refund"}))
+	must(svc.Claim(ctx, "budi", "dev-003", patok.ClaimInput{ServiceID: pay.ID, Branch: "feat/other"}))
+	must(svc.JoinQueue(ctx, "citra", "dev-002", pay.ID, false))
+
+	got, err := svc.ReleaseMerged(ctx, patok.MergeInput{Project: "minerva/backend/payment-svc", Branch: "feat/refund",
+		MergedBy: "lead", URL: "https://gitlab.example/mr/7", Ref: "!7"})
+	if err != nil || len(got) != 2 {
+		t.Fatalf("released %d (%v), want payment-svc on dev-001 and dev-002", len(got), err)
+	}
+	for _, env := range []string{"dev-001", "dev-003"} {
+		if e, _ := svc.GetEnvironment(ctx, env); len(e.Claims) != 1 {
+			t.Fatalf("%s should keep one claim: %+v", env, e.Claims)
+		}
+	}
+	h, _ := svc.History(ctx, "dev-002", 10)
+	if h.Claims[0].ReleaseReason == nil || *h.Claims[0].ReleaseReason != "merged" {
+		t.Fatalf("reason: %+v", h.Claims[0])
+	}
+	time.Sleep(50 * time.Millisecond)
+	rec.mu.Lock()
+	var merged, turn int
+	for _, ev := range rec.events {
+		switch ev.Kind {
+		case patok.EventMerged:
+			merged++
+			if ev.LinkURL == "" {
+				t.Errorf("merged event without MR link")
+			}
+		case patok.EventQueueTurn:
+			turn++
+		}
+	}
+	rec.mu.Unlock()
+	if merged != 2 || turn != 1 {
+		t.Fatalf("events: merged %d (want 2, one per env), queue turns %d (want 1)", merged, turn)
+	}
+	if got, _ := svc.ReleaseMerged(ctx, patok.MergeInput{Project: "minerva/backend/payment-svc", Branch: "feat/refund"}); len(got) != 0 {
+		t.Fatalf("second merge event should be a no-op: %d", len(got))
+	}
+}

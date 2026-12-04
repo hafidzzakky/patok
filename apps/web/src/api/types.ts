@@ -30,10 +30,14 @@ export interface Group {
 }
 
 /** A service: a GitLab project deployed into a group's environments. */
+export type ServiceKind = 'be' | 'fe' | 'other'
+
 export interface ServiceRef {
   id: number
   name: string
   project: string
+  /** Backend, frontend or other; guessed from the GitLab path, editable by admins. */
+  kind: ServiceKind
 }
 
 export interface AppService extends ServiceRef {
@@ -60,7 +64,7 @@ export interface Claim {
   expiresAt: string | null
   indefinite: boolean
   releasedAt?: string
-  releaseReason?: 'released' | 'expired' | 'admin'
+  releaseReason?: 'released' | 'expired' | 'admin' | 'merged'
 }
 
 export interface Deployment {
@@ -89,6 +93,20 @@ export interface Environment {
   lastDeployment: Deployment | null
   /** What each service runs in this env: its last successful deploy. */
   running: Running[]
+  /** People waiting for something held here, oldest first. */
+  queue: QueueEntry[]
+}
+
+/** Someone waiting for a held service (or the whole env). */
+export interface QueueEntry {
+  id: number
+  env: string
+  wholeEnv: boolean
+  service: ServiceRef | null
+  username: string
+  createdAt: string
+  /** 1 = next in line for this service (or the whole env). */
+  position: number
 }
 
 /** The version of one service (GitLab project) deployed in an env. */
@@ -97,6 +115,7 @@ export interface Running {
   service: ServiceRef | null
   project: string
   name: string
+  kind: ServiceKind
   deploy: Deployment
   /** Not a base branch (main, develop, ...) or a release tag. */
   featureBranch: boolean

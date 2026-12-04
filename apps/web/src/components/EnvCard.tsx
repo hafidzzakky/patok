@@ -7,7 +7,9 @@ import { Avatar } from './Avatar'
 import { Topo, Watermark } from './CardOrnaments'
 import { useChanged } from '../lib/motion'
 import { AlertIcon, BranchIcon, ClockIcon, ExternalIcon, LockIcon, PlusIcon, RocketIcon, ServerIcon, UnlockIcon, UsersIcon } from './icons'
+import { QueueButton } from './QueueButton'
 import {
+  canDeploy,
   dirtyServices,
   envStatus,
   holds,
@@ -217,6 +219,14 @@ export function EnvCard({ env, me, now, onClaim }: Props) {
             <span>Belum ada deploy</span>
           )}
         </div>
+        {env.queue.length > 0 && (
+          <p className="mt-1.5 flex min-w-0 items-center gap-2 text-xs text-base-content/55">
+            <ClockIcon width={14} height={14} className="shrink-0" />
+            <Truncate
+              text={`${env.queue.length} antre: @${[...new Set(env.queue.map((q) => q.username))].join(', @')}`}
+            />
+          </p>
+        )}
         {dirty.length > 0 && (
           <Link
             to={`/env/${env.name}#versi`}
@@ -322,10 +332,18 @@ export function EnvCard({ env, me, now, onClaim }: Props) {
               </button>
             </>
           )}
+          {claim && !canManage && !canDeploy(claim, me) && env.active && (
+            <QueueButton
+              env={env}
+              me={me}
+              label={env.name}
+              className="btn h-11 flex-1 gap-1.5 border-base-300 bg-base-100 font-medium hover:border-base-content/30 hover:bg-base-200"
+            />
+          )}
           {env.url && (
             <a
               className={`btn btn-square h-11 w-11 shrink-0 border-base-300 bg-base-100 hover:border-base-content/30 hover:bg-base-200 ${
-                !claim || canManage ? '' : 'ml-auto'
+                !claim || canManage || !canDeploy(claim, me) ? '' : 'ml-auto'
               }`}
               href={env.url}
               target="_blank"
