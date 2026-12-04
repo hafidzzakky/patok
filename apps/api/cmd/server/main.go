@@ -71,7 +71,7 @@ func run() error {
 		}
 		return gl.SaveToken(ctx, u.Username, tok)
 	}
-	app := httpapi.New(svc, authn, gl, pool, cfg.WebDir)
+	app := httpapi.New(svc, authn, gl, pool, cfg.WebDir, cfg.GitLabWebhookSecret)
 	go func() {
 		<-ctx.Done()
 		_ = app.ShutdownWithTimeout(10 * time.Second)

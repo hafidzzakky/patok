@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { useClaim, useServices } from '../api/queries'
-import type { Environment, Policy, User } from '../api/types'
+import { useClaim, useEnvironment, useServices } from '../api/queries'
+import type { AppService, Environment, Policy, ServiceKind, User } from '../api/types'
 import { clock, formatDuration } from '../lib/time'
 import { Avatar } from './Avatar'
 import { AlertIcon, BranchIcon, ClockIcon, InfinityIcon, LinkIcon, LockIcon, ServerIcon, UsersIcon } from './icons'
 import { BranchCombobox, PeoplePicker } from './Pickers'
+import { KIND_LABEL } from './KindBadge'
+import { QueueButton } from './QueueButton'
 import { Segmented } from './Segmented'
-import { scopeName, serviceClaims, sessions, wholeClaim } from './status'
+import { canDeploy, scopeName, serviceClaims, sessions, wholeClaim } from './status'
 import { useToast } from './Toast'
 import { Truncate } from './Truncate'
 
@@ -35,7 +37,11 @@ function Field({ icon, label, children, hint }: { icon?: ReactNode; label: React
   )
 }
 
-export function ClaimDialog({ env, me, policy, onClose }: Props) {
+export function ClaimDialog({ env: opened, me, policy, onClose }: Props) {
+  // The dialog opens with the card's snapshot; follow the live env so taken services and the
+  // queue update while it is open (e.g. after joining a queue).
+  const live = useEnvironment(opened?.name ?? '', !!opened)
+  const env = opened && live.data?.name === opened.name ? live.data : opened
   const ref = useRef<HTMLDialogElement>(null)
   const claim = useClaim()
   const toast = useToast()
@@ -65,7 +71,7 @@ export function ClaimDialog({ env, me, policy, onClose }: Props) {
       d.close()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [env?.name])
+  }, [opened?.name])
 
   const busy = env ? serviceClaims(env) : []
   const taken = new Map(busy.map((c) => [c.service?.id, c]))
@@ -74,6 +80,10 @@ export function ClaimDialog({ env, me, policy, onClose }: Props) {
   // Without registered services, the only possible scope is the whole env.
   const effectiveScope: Scope = list.length === 0 ? 'env' : blockedWhole ? 'service' : scope
   const chosen = list.filter((s) => picked.includes(s.id))
+  // BE devs pick several services, FE usually one: group the list by type when both are there.
+  const groups = (['be', 'fe', 'other'] as ServiceKind[])
+    .map((k) => ({ kind: k, items: list.filter((s) => (s.kind ?? 'other') === k) }))
+    .filter((g) => g.items.length > 0)
   // My other service claims here: new ones join them (shared members and end time).
   const mySession = sessions(busy).find((x) => x.username.toLowerCase() === me.username.toLowerCase())
   const joining = effectiveScope === 'service' && !!mySession
@@ -176,40 +186,37 @@ export function ClaimDialog({ env, me, policy, onClose }: Props) {
             }
             hint="Project GitLab yang akan kamu deploy. Fitur lintas service? Pilih semuanya sekaligus."
           >
-            <ul className="grid grid-cols-1 gap-1.5 sm:grid-cols-2" aria-label="Pilih service">
-              {list.map((s) => {
-                const holder = taken.get(s.id)
-                const on = picked.includes(s.id)
-                return (
-                  <li key={s.id} className="min-w-0">
-                    <label
-                      className={`flex min-w-0 cursor-pointer items-center gap-2.5 rounded-field border px-3 py-2 transition-colors ${
-                        holder
-                          ? 'cursor-not-allowed border-base-content/8 opacity-55'
-                          : on
-                            ? 'border-primary/50 bg-primary/8'
-                            : 'border-base-300 hover:border-base-content/25'
-                      }`}
-                    >
-                      <input
-                        type="checkbox"
-                        className="checkbox checkbox-sm checkbox-primary"
-                        checked={on}
-                        disabled={!!holder}
-                        onChange={() => toggle(s.id)}
+            <div className="space-y-3">
+              {groups.map((g) => (
+                <div key={g.kind}>
+                  {groups.length > 1 && (
+                    <p className="mb-1.5 text-xs font-medium text-base-content/50">{KIND_LABEL[g.kind]}</p>
+                  )}
+                  <ul className="grid grid-cols-1 gap-1.5 sm:grid-cols-2" aria-label={`Pilih service ${KIND_LABEL[g.kind]}`}>
+                    {g.items.map((s) => (
+                      <ServiceTile
+                        key={s.id}
+                        service={s}
+                        holder={taken.get(s.id)?.username}
+                        on={picked.includes(s.id)}
+                        onToggle={() => toggle(s.id)}
+                        queue={
+                          env && taken.get(s.id) && !canDeploy(taken.get(s.id)!, me) ? (
+                            <QueueButton
+                              env={env}
+                              me={me}
+                              serviceId={s.id}
+                              label={`${env.name} (${s.name})`}
+                              className="btn btn-ghost btn-xs h-7 shrink-0 gap-1 px-2 font-normal text-base-content/70"
+                            />
+                          ) : null
+                        }
                       />
-                      <span className="min-w-0 flex-1">
-                        <Truncate text={s.name} className="text-sm font-medium" />
-                        <Truncate
-                          text={holder ? `dipakai @${holder.username}` : s.project}
-                          className={`text-xs ${holder ? 'text-info' : 'font-mono text-base-content/50'}`}
-                        />
-                      </span>
-                    </label>
-                  </li>
-                )
-              })}
-            </ul>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+            </div>
           </Field>
         ) : (
           list.length > 0 && (
@@ -357,5 +364,49 @@ export function ClaimDialog({ env, me, policy, onClose }: Props) {
         <button aria-label="Tutup">tutup</button>
       </form>
     </dialog>
+  )
+}
+
+function ServiceTile({
+  service: s,
+  holder,
+  on,
+  onToggle,
+  queue,
+}: {
+  service: AppService
+  holder?: string
+  on: boolean
+  onToggle: () => void
+  queue: ReactNode
+}) {
+  return (
+    <li className="min-w-0">
+      <label
+        className={`flex min-w-0 items-center gap-2.5 rounded-field border px-3 py-2 transition-colors ${
+          holder
+            ? 'cursor-default border-base-content/8 bg-base-content/[0.02]'
+            : on
+              ? 'cursor-pointer border-primary/50 bg-primary/8'
+              : 'cursor-pointer border-base-300 hover:border-base-content/25'
+        }`}
+      >
+        <input
+          type="checkbox"
+          className="checkbox checkbox-sm checkbox-primary"
+          checked={on}
+          disabled={!!holder}
+          onChange={onToggle}
+        />
+        <span className={`min-w-0 flex-1 ${holder ? 'opacity-60' : ''}`}>
+          <Truncate text={s.name} className="text-sm font-medium" />
+          <Truncate
+            text={holder ? `dipakai @${holder}` : s.project}
+            className={`text-xs ${holder ? 'text-info' : 'font-mono text-base-content/50'}`}
+          />
+        </span>
+        {holder && queue}
+      </label>
+    </li>
   )
 }

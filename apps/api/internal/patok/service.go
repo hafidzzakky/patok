@@ -114,7 +114,7 @@ func scanEnv(r pgx.CollectableRow) (Environment, error) {
 }
 
 const claimSelect = `
-SELECT c.id, e.name, c.whole_env, sv.id, sv.name, sv.gitlab_project, c.username, c.branch, c.purpose,
+SELECT c.id, e.name, c.whole_env, sv.id, sv.name, sv.gitlab_project, sv.kind, c.username, c.branch, c.purpose,
        c.source, c.members, c.started_at, c.expires_at, c.released_at, c.release_reason
 FROM claims c
 JOIN environments e ON e.id = c.environment_id
@@ -123,11 +123,11 @@ LEFT JOIN services sv ON sv.id = c.service_id`
 func scanClaim(r pgx.CollectableRow) (Claim, error) {
 	var c Claim
 	var svID *int
-	var svName, svProject *string
-	err := r.Scan(&c.ID, &c.Env, &c.WholeEnv, &svID, &svName, &svProject, &c.Username, &c.Branch, &c.Purpose,
+	var svName, svProject, svKind *string
+	err := r.Scan(&c.ID, &c.Env, &c.WholeEnv, &svID, &svName, &svProject, &svKind, &c.Username, &c.Branch, &c.Purpose,
 		&c.Source, &c.Members, &c.StartedAt, &c.ExpiresAt, &c.ReleasedAt, &c.ReleaseReason)
 	if svID != nil {
-		c.Service = &ServiceRef{ID: *svID, Name: *svName, Project: *svProject}
+		c.Service = &ServiceRef{ID: *svID, Name: *svName, Project: *svProject, Kind: *svKind}
 	}
 	c.normalize()
 	return c, err
@@ -166,7 +166,10 @@ func (s *Service) attachClaims(ctx context.Context, envs []Environment) error {
 			envs[i].Claims = cs
 		}
 	}
-	return s.attachRunning(ctx, envs, ids)
+	if err := s.attachRunning(ctx, envs, ids); err != nil {
+		return err
+	}
+	return s.attachQueue(ctx, envs, ids)
 }
 
 // attachRunning fills Environment.Running: per project, the last successful deploy into the env.
@@ -174,7 +177,7 @@ func (s *Service) attachRunning(ctx context.Context, envs []Environment, ids []i
 	rows, err := s.db.Query(ctx, `
 		SELECT DISTINCT ON (d.environment_id, d.project)
 		       d.environment_id, d.id, d.username, d.ref, d.sha, d.project, d.pipeline_url, d.status, d.forced, d.deployed_at,
-		       sv.id, sv.name
+		       sv.id, sv.name, sv.kind
 		FROM deployments d
 		JOIN environments e ON e.id = d.environment_id
 		LEFT JOIN services sv ON sv.group_id = e.group_id AND sv.gitlab_project = d.project
@@ -191,14 +194,16 @@ func (s *Service) attachRunning(ctx context.Context, envs []Environment, ids []i
 		var x row
 		d := &x.run.Deploy
 		var svID *int
-		var svName *string
+		var svName, svKind *string
 		err := r.Scan(&x.envID, &d.ID, &d.Username, &d.Ref, &d.SHA, &d.Project, &d.PipelineURL, &d.Status, &d.Forced,
-			&d.DeployedAt, &svID, &svName)
+			&d.DeployedAt, &svID, &svName, &svKind)
 		x.run.Project = d.Project
 		x.run.Name = serviceName(d.Project)
+		x.run.Kind = guessKind(d.Project)
 		if svID != nil {
-			x.run.Service = &ServiceRef{ID: *svID, Name: *svName, Project: d.Project}
+			x.run.Service = &ServiceRef{ID: *svID, Name: *svName, Project: d.Project, Kind: *svKind}
 			x.run.Name = *svName
+			x.run.Kind = *svKind
 		}
 		return x, err
 	})
@@ -302,7 +307,7 @@ func (s *Service) History(ctx context.Context, name string, limit int) (*History
 // ListServices returns the services of a group (all groups when group is "").
 func (s *Service) ListServices(ctx context.Context, group string) ([]AppService, error) {
 	rows, err := s.db.Query(ctx, `
-		SELECT sv.id, g.slug, sv.name, sv.gitlab_project, sv.source
+		SELECT sv.id, g.slug, sv.name, sv.gitlab_project, sv.kind, sv.source
 		FROM services sv JOIN groups g ON g.id = sv.group_id
 		WHERE $1 = '' OR g.slug = $1
 		ORDER BY g.id, sv.name`, group)
@@ -311,12 +316,38 @@ func (s *Service) ListServices(ctx context.Context, group string) ([]AppService,
 	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (AppService, error) {
 		var sv AppService
-		err := r.Scan(&sv.ID, &sv.Group, &sv.Name, &sv.Project, &sv.Source)
+		err := r.Scan(&sv.ID, &sv.Group, &sv.Name, &sv.Project, &sv.Kind, &sv.Source)
 		return sv, err
 	})
 }
 
 var projectRe = regexp.MustCompile(`^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)+$`)
+
+var (
+	feDir    = regexp.MustCompile(`(^|/)(frontend|fe|web|ui|webapp)/`)
+	beDir    = regexp.MustCompile(`(^|/)(backend|be|api|services)/`)
+	feSuffix = regexp.MustCompile(`-(web|fe|ui|portal|webapp)$`)
+	beSuffix = regexp.MustCompile(`-(svc|service|api|be)$`)
+)
+
+// guessKind tells BE from FE by the GitLab path: a frontend/ or backend/ folder first, then the
+// project's suffix (-web, -svc, ...). Keep in sync with migration 0005.
+func guessKind(project string) string {
+	p := strings.ToLower(project)
+	switch {
+	case feDir.MatchString(p):
+		return "fe"
+	case beDir.MatchString(p):
+		return "be"
+	case feSuffix.MatchString(p):
+		return "fe"
+	case beSuffix.MatchString(p):
+		return "be"
+	}
+	return "other"
+}
+
+var validKind = map[string]bool{"be": true, "fe": true, "other": true}
 
 // serviceName is the last segment of a project path: minerva/backend/payment-svc -> payment-svc.
 func serviceName(project string) string {
@@ -327,6 +358,7 @@ type ServiceInput struct {
 	Group   string `json:"group"`
 	Name    string `json:"name"`
 	Project string `json:"project"`
+	Kind    string `json:"kind"` // optional; guessed from the project path
 }
 
 func (s *Service) CreateService(ctx context.Context, actor string, in ServiceInput) (*AppService, error) {
@@ -337,12 +369,18 @@ func (s *Service) CreateService(ctx context.Context, actor string, in ServiceInp
 	if strings.TrimSpace(in.Name) == "" {
 		in.Name = serviceName(in.Project)
 	}
-	sv := &AppService{Group: in.Group, Name: strings.TrimSpace(in.Name), Project: in.Project, Source: "admin"}
+	if in.Kind == "" {
+		in.Kind = guessKind(in.Project)
+	}
+	if !validKind[in.Kind] {
+		return nil, errInvalid("kind harus be, fe, atau other")
+	}
+	sv := &AppService{Group: in.Group, Name: strings.TrimSpace(in.Name), Project: in.Project, Kind: in.Kind, Source: "admin"}
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		err := tx.QueryRow(ctx, `
-			INSERT INTO services (group_id, name, gitlab_project, source)
-			SELECT id, $2, $3, 'admin' FROM groups WHERE slug = $1 RETURNING id`,
-			in.Group, sv.Name, sv.Project).Scan(&sv.ID)
+			INSERT INTO services (group_id, name, gitlab_project, kind, source)
+			SELECT id, $2, $3, $4, 'admin' FROM groups WHERE slug = $1 RETURNING id`,
+			in.Group, sv.Name, sv.Project, sv.Kind).Scan(&sv.ID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errNotFound("group " + in.Group)
 		}
@@ -387,6 +425,45 @@ func (s *Service) DeleteService(ctx context.Context, actor string, id int) error
 	})
 }
 
+type ServiceUpdate struct {
+	Name *string `json:"name"`
+	Kind *string `json:"kind"`
+}
+
+// UpdateService renames a service or changes its type (BE/FE).
+func (s *Service) UpdateService(ctx context.Context, actor string, id int, in ServiceUpdate) (*AppService, error) {
+	if in.Kind != nil && !validKind[*in.Kind] {
+		return nil, errInvalid("kind harus be, fe, atau other")
+	}
+	if in.Name != nil && strings.TrimSpace(*in.Name) == "" {
+		return nil, errInvalid("nama service tidak boleh kosong")
+	}
+	var sv AppService
+	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		var name *string
+		if in.Name != nil {
+			n := strings.TrimSpace(*in.Name)
+			name = &n
+		}
+		err := tx.QueryRow(ctx, `
+			UPDATE services sv SET name = COALESCE($2, sv.name), kind = COALESCE($3, sv.kind)
+			FROM groups g WHERE g.id = sv.group_id AND sv.id = $1
+			RETURNING sv.id, g.slug, sv.name, sv.gitlab_project, sv.kind, sv.source`, id, name, in.Kind).
+			Scan(&sv.ID, &sv.Group, &sv.Name, &sv.Project, &sv.Kind, &sv.Source)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errNotFound("service")
+		}
+		if err != nil {
+			return err
+		}
+		return audit(ctx, tx, actor, "update_service", "", fmt.Sprintf("%s name=%s kind=%s", sv.Project, sv.Name, sv.Kind))
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &sv, nil
+}
+
 // serviceForProject finds the group's service for a GitLab project, registering it on first use
 // (source "ci"), so services appear as soon as a pipeline deploys them.
 func (s *Service) serviceForProject(ctx context.Context, groupID int, project string) (*ServiceRef, error) {
@@ -396,9 +473,10 @@ func (s *Service) serviceForProject(ctx context.Context, groupID int, project st
 	}
 	var sv ServiceRef
 	err := s.db.QueryRow(ctx, `
-		INSERT INTO services (group_id, name, gitlab_project, source) VALUES ($1, $2, $3, 'ci')
+		INSERT INTO services (group_id, name, gitlab_project, kind, source) VALUES ($1, $2, $3, $4, 'ci')
 		ON CONFLICT (group_id, gitlab_project) DO UPDATE SET gitlab_project = EXCLUDED.gitlab_project
-		RETURNING id, name, gitlab_project`, groupID, serviceName(project), project).Scan(&sv.ID, &sv.Name, &sv.Project)
+		RETURNING id, name, gitlab_project, kind`, groupID, serviceName(project), project, guessKind(project)).
+		Scan(&sv.ID, &sv.Name, &sv.Project, &sv.Kind)
 	return &sv, err
 }
 
@@ -606,8 +684,8 @@ func (s *Service) ClaimMany(ctx context.Context, actor, envName string, in Claim
 		services := make([]*ServiceRef, 0, len(ids))
 		for _, id := range ids {
 			var sv ServiceRef
-			err := tx.QueryRow(ctx, `SELECT id, name, gitlab_project FROM services WHERE id = $1 AND group_id = $2`,
-				id, env.GroupID).Scan(&sv.ID, &sv.Name, &sv.Project)
+			err := tx.QueryRow(ctx, `SELECT id, name, gitlab_project, kind FROM services WHERE id = $1 AND group_id = $2`,
+				id, env.GroupID).Scan(&sv.ID, &sv.Name, &sv.Project, &sv.Kind)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return errInvalid("service tidak terdaftar di group %s", env.Name)
 			}
@@ -717,6 +795,9 @@ func (s *Service) ClaimMany(ctx context.Context, actor, envName string, in Claim
 			}
 			created = append(created, claim)
 		}
+		if err := cancelOwnQueue(ctx, tx, env.ID, actor, in.WholeEnv, ids, now); err != nil {
+			return err
+		}
 		until := "indefinite"
 		if expiresAt != nil {
 			until = expiresAt.Format(time.RFC3339)
@@ -792,6 +873,7 @@ func (s *Service) Release(ctx context.Context, actor string, claimID int64, isAd
 		return nil, err
 	}
 	s.emit(webhook, Event{Kind: EventReleased, Env: released.Env, Actor: actor, Claim: released})
+	s.processQueueByName(ctx, released.Env)
 	return released, nil
 }
 
@@ -921,6 +1003,7 @@ func (s *Service) ReleaseSession(ctx context.Context, actor, envName, holder str
 		return nil, err
 	}
 	s.emit(webhook, Event{Kind: EventReleased, Env: envName, Actor: actor, Claim: &out[0], Claims: out})
+	s.processQueueByName(ctx, envName)
 	return out, nil
 }
 
@@ -1119,6 +1202,10 @@ func (s *Service) Sweep(ctx context.Context) error {
 		FROM environments e JOIN groups g ON g.id = e.group_id
 		WHERE e.id = c.environment_id AND c.released_at IS NULL AND c.reminded_at IS NULL
 		  AND c.expires_at > $1 AND c.expires_at <= $2`, now, now.Add(s.policy.ReminderBefore)); err != nil {
+		return err
+	}
+	// Expired claims (above) or MR merges may have freed something people wait for.
+	if err := s.processAllQueues(ctx); err != nil {
 		return err
 	}
 	if s.policy.IndefiniteReminder <= 0 {

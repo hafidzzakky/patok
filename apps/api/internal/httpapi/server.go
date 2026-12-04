@@ -2,6 +2,7 @@
 package httpapi
 
 import (
+	"crypto/subtle"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -28,14 +29,16 @@ type Server struct {
 	auth *auth.Auth
 	gl   *gitlab.Client
 	db   *pgxpool.Pool
+	// webhookSecret is GitLab's "Secret token" for /webhooks/gitlab; empty disables the route.
+	webhookSecret string
 }
 
-func New(svc *patok.Service, a *auth.Auth, gl *gitlab.Client, db *pgxpool.Pool, webDir string) *fiber.App {
+func New(svc *patok.Service, a *auth.Auth, gl *gitlab.Client, db *pgxpool.Pool, webDir, webhookSecret string) *fiber.App {
 	app := fiber.New(fiber.Config{ErrorHandler: errorHandler, DisableStartupMessage: true})
 	app.Use(recover.New())
 	app.Use(logger.New(logger.Config{Next: func(c *fiber.Ctx) bool { return c.Path() == "/healthz" }}))
 
-	s := &Server{svc: svc, auth: a, gl: gl, db: db}
+	s := &Server{svc: svc, auth: a, gl: gl, db: db, webhookSecret: webhookSecret}
 	app.Get("/healthz", func(c *fiber.Ctx) error { return c.SendString("ok") })
 	a.Routes(app)
 
@@ -53,6 +56,8 @@ func New(svc *patok.Service, a *auth.Auth, gl *gitlab.Client, db *pgxpool.Pool, 
 	api.Post("/environments/:name/session/extend", s.sessionExtend)
 	api.Post("/environments/:name/session/release", s.sessionRelease)
 	api.Put("/environments/:name/session/members", s.sessionMembers)
+	api.Post("/environments/:name/queue", s.joinQueue)
+	api.Delete("/queue/:id", s.leaveQueue)
 	api.Get("/services", s.listServices)
 	api.Get("/users", s.listUsers)
 	api.Get("/gitlab/users", s.searchUsers)
@@ -61,9 +66,13 @@ func New(svc *patok.Service, a *auth.Auth, gl *gitlab.Client, db *pgxpool.Pool, 
 	admin := api.Group("/admin", a.RequireAdmin)
 	admin.Post("/services", s.createService)
 	admin.Delete("/services/:id", s.deleteService)
+	admin.Patch("/services/:id", s.updateService)
 	admin.Put("/groups/:slug", s.upsertGroup)
 	admin.Post("/environments", s.createEnv)
 	admin.Patch("/environments/:name", s.updateEnv)
+
+	// GitLab webhooks authenticate with the webhook's secret token.
+	app.Post("/webhooks/gitlab", s.gitlabWebhook)
 
 	// CI routes authenticate with the CI token instead of a browser session.
 	ci := app.Group("/ci", a.RequireCI)
@@ -288,6 +297,73 @@ func (s *Server) sessionMembers(c *fiber.Ctx) error {
 	return c.JSON(cl)
 }
 
+// ---------------------------------------------------------------- queue
+
+func (s *Server) joinQueue(c *fiber.Ctx) error {
+	var b claimBody
+	if err := c.BodyParser(&b); err != nil {
+		return bad("body tidak valid")
+	}
+	q, err := s.svc.JoinQueue(c.Context(), auth.CurrentUser(c).Username, c.Params("name"), b.ServiceID, b.WholeEnv)
+	if err != nil {
+		return err
+	}
+	return c.Status(http.StatusCreated).JSON(q)
+}
+
+func (s *Server) leaveQueue(c *fiber.Ctx) error {
+	id, err := claimID(c)
+	if err != nil {
+		return err
+	}
+	u := auth.CurrentUser(c)
+	if err := s.svc.LeaveQueue(c.Context(), u.Username, id, u.IsAdmin); err != nil {
+		return err
+	}
+	return c.SendStatus(http.StatusNoContent)
+}
+
+// gitlabWebhook handles GitLab "Merge request events": when an MR is merged, claims on that
+// project's service held for the MR's source branch are released. Other events are ignored.
+func (s *Server) gitlabWebhook(c *fiber.Ctx) error {
+	if s.webhookSecret == "" {
+		return fiber.ErrNotFound
+	}
+	if subtle.ConstantTimeCompare([]byte(c.Get("X-Gitlab-Token")), []byte(s.webhookSecret)) != 1 {
+		return c.Status(http.StatusUnauthorized).JSON(fiber.Map{"code": "unauthorized", "message": "X-Gitlab-Token salah"})
+	}
+	var ev struct {
+		ObjectKind string `json:"object_kind"`
+		User       struct {
+			Username string `json:"username"`
+		} `json:"user"`
+		Project struct {
+			PathWithNamespace string `json:"path_with_namespace"`
+		} `json:"project"`
+		Attrs struct {
+			Action       string `json:"action"`
+			State        string `json:"state"`
+			SourceBranch string `json:"source_branch"`
+			IID          int    `json:"iid"`
+			URL          string `json:"url"`
+		} `json:"object_attributes"`
+	}
+	if err := c.BodyParser(&ev); err != nil {
+		return bad("payload webhook tidak valid")
+	}
+	if ev.ObjectKind != "merge_request" || ev.Attrs.Action != "merge" {
+		return c.JSON(fiber.Map{"ignored": true})
+	}
+	released, err := s.svc.ReleaseMerged(c.Context(), patok.MergeInput{
+		Project: ev.Project.PathWithNamespace, Branch: ev.Attrs.SourceBranch, MergedBy: ev.User.Username,
+		URL: ev.Attrs.URL, Ref: "!" + strconv.Itoa(ev.Attrs.IID),
+	})
+	if err != nil {
+		return err
+	}
+	return c.JSON(fiber.Map{"released": len(released)})
+}
+
 // ---------------------------------------------------------------- services & people
 
 func (s *Server) listServices(c *fiber.Ctx) error {
@@ -308,6 +384,22 @@ func (s *Server) createService(c *fiber.Ctx) error {
 		return err
 	}
 	return c.Status(http.StatusCreated).JSON(sv)
+}
+
+func (s *Server) updateService(c *fiber.Ctx) error {
+	id, err := strconv.Atoi(c.Params("id"))
+	if err != nil {
+		return bad("id service tidak valid")
+	}
+	var in patok.ServiceUpdate
+	if err := c.BodyParser(&in); err != nil {
+		return bad("body tidak valid")
+	}
+	sv, err := s.svc.UpdateService(c.Context(), auth.CurrentUser(c).Username, id, in)
+	if err != nil {
+		return err
+	}
+	return c.JSON(sv)
 }
 
 func (s *Server) deleteService(c *fiber.Ctx) error {

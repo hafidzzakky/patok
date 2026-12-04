@@ -10,6 +10,8 @@ const (
 	EventStillHeld EventKind = "still_held" // periodic reminder for claims without a time limit
 	EventDeployed  EventKind = "deployed"
 	EventForced    EventKind = "forced"
+	EventQueueTurn EventKind = "queue_turn" // a waited-for service/env is free; Actor is the one waiting
+	EventMerged    EventKind = "merged"     // claims released because their MR was merged
 )
 
 // Event is something worth telling the team channel about.
@@ -26,6 +28,9 @@ type Event struct {
 	Project     string
 	PipelineURL string
 	Status      string
+	// LinkURL/LinkTitle add a button to the Teams card (e.g. the merged MR).
+	LinkURL   string
+	LinkTitle string
 }
 
 // Scope is the env plus the service(s) the event is about.

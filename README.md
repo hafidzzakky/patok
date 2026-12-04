@@ -43,10 +43,10 @@ Identitas yang dipakai adalah **username GitLab**: login dashboard memakai GitLa
 ## Halaman
 
 - **Login**: satu tombol **Masuk dengan GitLab** (OAuth), tanpa mengetik username atau password. Kalau dibuka dari link (mis. `/env/dev-003` dari Teams), judulnya *"Masuk untuk membuka dev-003"* dan setelah login langsung kembali ke halaman itu. Kalau login gagal (sesi kedaluwarsa, akses ditolak, GitLab tidak bisa dihubungi), muncul halaman dengan desain Patok berisi penjelasan dan tombol masuk lagi, bukan teks polos. Mode dev (`AUTH_MODE=dev`, hanya untuk lokal) menggantinya dengan kolom username.
-- **Dashboard**: kartu per env, dikelompokkan per group, dengan status (kosong, punyamu, **sebagian dipakai**, dipakai, hampir habis), pemegang per service, branch, sisa waktu, deploy terakhir, dan peringatan kalau ada service yang tertinggal di branch fitur; ringkasan angka, filter group, pencarian (env, service, user, branch, termasuk **branch yang sedang jalan**, mis. "di env mana `feat/refund` sudah ter-deploy?"), dan tombol claim/extend/lepas langsung di kartu.
+- **Dashboard**: kartu per env, dikelompokkan per group, dengan status (kosong, punyamu, **sebagian dipakai**, dipakai, hampir habis), pemegang per service, branch, sisa waktu, deploy terakhir, dan peringatan kalau ada service yang tertinggal di branch fitur; ringkasan angka, filter group, pencarian (env, service, user, branch, termasuk **branch yang sedang jalan**, mis. "di env mana `feat/refund` sudah ter-deploy?"), dan tombol claim/extend/lepas langsung di kartu. Kalau env dipegang orang lain, tombol **Antre** muncul di kartu, dan kartu menampilkan siapa saja yang mengantre. Dialog claim mengelompokkan service jadi **Backend** dan **Frontend**, dan service yang dipegang orang lain punya tombol **Antre** sendiri.
 - **Dialog claim**: pilih satu atau beberapa service sekaligus (yang sedang dipakai tidak bisa dipilih) atau seluruh env, durasi, **branch dengan saran dari GitLab** (repo service yang dipilih), keperluan, dan **anggota tim yang dicari dari GitLab** lengkap dengan avatar.
-- **Detail env**: hero berisi status, pemegang (atau daftar sesi per orang: service-nya, branch, sisa waktu, **+1 jam semua** / **Lepas semua**, dan lepas per service), hitung mundur, dan aksi; ringkasan deploy dan claim; **Versi yang jalan**: per service, branch dan commit dari deploy sukses terakhir, siapa yang deploy, dan siapa yang memegangnya sekarang, ditandai **Belum dikembalikan** kalau masih di branch fitur padahal claim-nya sudah selesai; timeline aktivitas per hari yang bisa difilter dan di-scroll; panel info dengan tombol salin; anggota tim per claim.
-- **Admin** (khusus `ADMIN_USERS`): panel per group dengan status webhook Teams; per env: URL yang bisa diedit langsung, pemegang saat ini (per service), dan toggle aktif; **daftar service** per group (tambah/hapus, tanda **CI** untuk yang terdaftar otomatis); dialog tambah environment dan tambah/edit group; pencarian.
+- **Detail env**: hero berisi status, pemegang (atau daftar sesi per orang: service-nya, branch, sisa waktu, **+1 jam semua** / **Lepas semua**, dan lepas per service), hitung mundur, dan aksi; ringkasan deploy dan claim; **Versi yang jalan**: per service, branch dan commit dari deploy sukses terakhir, siapa yang deploy, dan siapa yang memegangnya sekarang, ditandai **Belum dikembalikan** kalau masih di branch fitur padahal claim-nya sudah selesai; timeline aktivitas per hari yang bisa difilter dan di-scroll; panel info dengan tombol salin; panel **Antrean** (urutan, siapa, service apa, sejak kapan; batal oleh pemiliknya atau admin); anggota tim per claim. Tiap service di **Versi yang jalan** diberi label **BE**/**FE**.
+- **Admin** (khusus `ADMIN_USERS`): panel per group dengan status webhook Teams; per env: URL yang bisa diedit langsung, pemegang saat ini (per service), dan toggle aktif; **daftar service** per group (tambah/hapus, tanda **CI** untuk yang terdaftar otomatis, dan pilihan tipe **BE/FE/Lainnya**); dialog tambah environment dan tambah/edit group; pencarian.
 
 Avatar di seluruh aplikasi sama dengan avatar GitLab: disimpan saat seseorang login, atau saat muncul di hasil pencarian anggota.
 
@@ -112,6 +112,12 @@ Hal yang perlu diketahui:
 - **Claim yang sudah lewat waktu dianggap selesai seketika**, walaupun sweeper (lihat nomor 4) belum sempat menutupnya. Dashboard dan pipeline sudah memperlakukan env itu sebagai kosong.
 - **Pemegang** bisa menambah waktu, mengubah anggota tim, dan melepas. **Anggota tim** hanya boleh deploy. **Admin** bisa menambah waktu dan melepas paksa claim siapa pun.
 - Claim tanpa batas waktu hanya berakhir kalau dilepas manual oleh pemegang atau admin.
+- **Dilepas otomatis saat MR di-merge**: kalau webhook GitLab dipasang (lihat [Memasang di GitLab](#memasang-di-gitlab-self-hosted)), claim service yang branch-nya sama dengan source branch MR yang baru di-merge langsung dilepas (alasan "MR di-merge" di riwayat), tanpa menunggu habis waktu.
+- **Tipe service (BE/FE)**: ditebak dari path GitLab (`.../backend/...`, `-svc`, `-api` → BE; `.../frontend/...`, `-web`, `-portal` → FE), dan bisa diubah admin. Hanya untuk tampilan: dialog claim mengelompokkan service per tipe.
+
+#### Antrean
+
+Kalau service (atau seluruh env) yang kamu butuhkan sedang dipegang orang lain, klik **Antre**. Saat dilepas (manual, habis waktu, atau MR di-merge), orang **pertama** di antrean dikabari di Teams (*"🔔 @budi, dev-001 sudah kosong dan kamu antrean pertama"*) dan punya **giliran 15 menit**; kalau belum di-claim, orang berikutnya dikabari. Antrean hanya memberi kabar, tidak memesan: siapa pun yang lebih dulu claim tetap mendapatkannya. Entri antreanmu tertutup sendiri kalau kamu meng-claim target itu, dan bisa dibatalkan kapan saja.
 
 ### 3. Deploy lewat pipeline
 
@@ -174,6 +180,7 @@ Setiap **1 menit**, server menjalankan sweeper yang:
 1. **Melepas claim yang habis waktu** (alasan "habis waktu" di riwayat) dan mengirim notifikasi "env sekarang kosong" ke Teams.
 2. **Mengirim pengingat "hampir habis"** untuk claim yang sisa waktunya ≤ 30 menit, sekali per claim.
 3. **Mengirim pengingat "masih dipakai?"** untuk claim tanpa batas waktu, setiap 24 jam sejak claim dibuat (atau sejak pengingat terakhir).
+4. **Memproses antrean**: mengabari orang pertama yang menunggu service/env yang kosong, atau orang berikutnya kalau giliran 15 menit sebelumnya lewat.
 
 Sweeper aman dijalankan di beberapa replica sekaligus, karena setiap claim hanya bisa ditandai sekali di database.
 
@@ -190,6 +197,8 @@ Setiap group bisa punya webhook Teams sendiri (diatur di halaman Admin). Kalau t
 | Masih dipakai? | Setiap 24 jam untuk claim tanpa batas | Sejak kapan, keperluan, branch |
 | Deploy | Setelah job deploy selesai | Project, ref, commit, sukses/gagal |
 | Force deploy | Admin melewati claim orang lain | Pemegang claim, ref |
+| Giliran antrean | Service/env yang diantre kosong | Mention orang pertama di antrean, giliran 15 menit |
+| MR di-merge | Webhook GitLab: MR yang branch-nya sedang di-claim di-merge | Service yang dilepas, pemegang, siapa yang merge, tombol **Lihat MR** |
 
 Setiap kartu punya tombol **Buka di Patok** ke halaman detail env, dan tombol ke pipeline kalau ada.
 
@@ -243,12 +252,13 @@ Semua data ada di PostgreSQL; migrasi dijalankan otomatis saat server start.
 |---|---|
 | `groups` | Project/tim (Minerva, EVA, ...) dan webhook Teams-nya |
 | `environments` | Env dev, group-nya, namespace Kubernetes, URL aplikasi, aktif/nonaktif |
-| `services` | Project GitLab per group (`source` = `admin`, atau `ci` kalau terdaftar otomatis) |
+| `services` | Project GitLab per group (`source` = `admin`, atau `ci` kalau terdaftar otomatis), `kind` = `be`/`fe`/`other` |
+| `queue` | Antrean per env/service: siapa, sejak kapan, kapan dikabari atau dibatalkan |
 | `claims` | Siapa memegang env apa (seluruh env atau satu service), branch, keperluan, anggota tim, mulai, habis (kosong = tanpa batas), kapan dan kenapa dilepas |
 | `users` | Profil GitLab yang pernah dilihat (nama, avatar) untuk avatar dan pencarian cadangan |
 | `gitlab_tokens` | Token OAuth GitLab per pengguna, terenkripsi |
 | `deployments` | Setiap deploy yang tercatat dari pipeline: siapa, project, ref, commit, status, force |
-| `audit_log` | Jejak semua aksi: `claim`, `extend`, `release`, `update_members`, `force_deploy`, `create_env`, `update_env`, `upsert_group` |
+| `audit_log` | Jejak semua aksi: `claim`, `extend`, `release`, `update_members`, `force_deploy`, `create_env`, `update_env`, `upsert_group`, `update_service`, `queue_join`, `queue_leave` |
 
 Riwayat claim dan deploy per env bisa dilihat di halaman detail env (timeline **Aktivitas**).
 
@@ -324,6 +334,7 @@ Lalu buka **http://localhost:5173** dan masuk dengan username apa saja, misalnya
 |---|---|
 | `make dev-oauth` | Seperti `make dev`, tapi login lewat tombol **Masuk dengan GitLab** yang asli, terhubung ke GitLab tiruan di :9999 (pilih username di halamannya). GitLab tiruan juga melayani pencarian user, branch, dan avatar. Cocok untuk mencoba alur OAuth dan pencarian. |
 | `make deploy ENV=dev-003 AS=andi` | Simulasi job deploy GitLab: cek ke Patok, "deploy", lalu catat hasilnya, sama seperti `ci/patok.yml`. Project (= service) diatur dengan `PROJECT=minerva/backend/cart-svc`. Tambahkan `ARGS=--fail` untuk deploy gagal, atau `ARGS=--force` untuk force deploy (harus admin, mis. `AS=lead`). |
+| `make merge BRANCH=feat/x PROJECT=minerva/backend/cart-svc` | Simulasi webhook GitLab "MR di-merge": claim service dengan branch itu langsung dilepas dan orang di antrean dikabari. `AS=lead` mengatur siapa yang merge. |
 | `make reset-db` | Hapus semua data lokal lalu isi ulang data contoh. |
 | `make seed` | Isi data contoh saja (kalau database kosong). |
 | `make test` | Jalankan integration test backend (otomatis membuat database `patok_test`). |
@@ -371,6 +382,7 @@ Dev mode (`AUTH_MODE=dev`) dan GitLab tiruan hanya untuk laptop sendiri: siapa p
 | `ALLOW_INDEFINITE_CLAIMS` | `true` | Izinkan claim tanpa batas waktu |
 | `INDEFINITE_REMINDER_HOURS` | `24` | Interval pengingat Teams untuk claim tanpa batas |
 | `BASE_BRANCHES` | `main,master,develop,development,staging` | Branch bersama. Service yang masih di branch lain (selain tag rilis seperti `v2.3.0`) setelah claim-nya selesai ditandai **Belum dikembalikan** |
+| `GITLAB_WEBHOOK_SECRET` | — | Secret token webhook GitLab untuk melepas claim otomatis saat MR di-merge. Kosong = endpoint `/webhooks/gitlab` mati |
 | `TZ` | — | Set `Asia/Jakarta` supaya jam di pesan CI/Teams sesuai WIB |
 | `WEB_DIR` | — | Folder hasil build web (sudah diset di Docker image) |
 
@@ -432,12 +444,19 @@ Kalau job sudah punya `before_script`/`after_script` sendiri, sisipkan bagiannya
 
 `.patok-deploy` juga memasang `resource_group: patok-$TARGET_ENV`, sehingga GitLab tidak menjalankan dua deploy ke env yang sama secara bersamaan.
 
+5. **(Opsional) Lepas otomatis saat MR di-merge.** Isi `GITLAB_WEBHOOK_SECRET` dengan string acak, lalu di group Minerva & EVA (atau per project): **Settings → Webhooks → Add new webhook**:
+   - URL: `https://<patok-host>/webhooks/gitlab`
+   - Secret token: nilai `GITLAB_WEBHOOK_SECRET`
+   - Trigger: centang **Merge request events** saja
+
+   Patok hanya bereaksi pada MR yang di-merge, dan hanya melepas claim yang **project**-nya sama dengan project MR dan **branch**-nya sama dengan source branch MR. Kalau `GITLAB_WEBHOOK_SECRET` kosong, endpoint ini mati (404); token yang salah ditolak (401).
+
 ## Notifikasi MS Teams
 
 Office 365 Connector (Incoming Webhook lama) sudah dipensiunkan Microsoft. Gunakan **Workflows**:
 di channel Teams → `…` → **Workflows** → *"Post to a channel when a webhook request is received"*, lalu salin URL-nya ke `TEAMS_WEBHOOK_URL` atau ke group terkait di halaman Admin.
 
-Event yang dikirim: claim, release, claim habis, pengingat hampir habis, pengingat harian claim tanpa batas, deploy (sukses/gagal), dan force deploy.
+Event yang dikirim: claim, release, claim habis, pengingat hampir habis, pengingat harian claim tanpa batas, deploy (sukses/gagal), force deploy, giliran antrean, dan claim yang dilepas karena MR di-merge.
 
 ## API
 
@@ -451,16 +470,19 @@ Event yang dikirim: claim, release, claim habis, pengingat hampir habis, penging
 | PUT | `/api/environments/:name/session/members` `{members, holder?}` | session (pemilik/admin) |
 | POST | `/api/claims/:id/extend` `{durationMinutes}` · `/api/claims/:id/release` (satu claim saja) | session (pemilik/admin) |
 | PUT | `/api/claims/:id/members` `{members: ["budi"]}` | session (pemilik/admin) |
+| POST | `/api/environments/:name/queue` `{serviceId}` atau `{wholeEnv: true}` · DELETE `/api/queue/:id` | session (batal: pemilik/admin) |
 | GET | `/api/services?group=`, `/api/users` | session |
 | GET | `/api/gitlab/users?search=`, `/api/gitlab/branches?project=&search=` → `{items, source: "gitlab"\|"patok", needsRelogin}` | session |
-| PUT/POST/PATCH/DELETE | `/api/admin/groups/:slug`, `/api/admin/environments[/:name]`, `/api/admin/services[/:id]` | session admin |
+| PUT/POST/PATCH/DELETE | `/api/admin/groups/:slug`, `/api/admin/environments[/:name]`, `/api/admin/services[/:id]` (PATCH `{name?, kind?}`) | session admin |
 | POST | `/ci/check`, `/ci/deployments` | `Authorization: Bearer $CI_TOKEN` |
+| POST | `/webhooks/gitlab` (event Merge request) | `X-Gitlab-Token: $GITLAB_WEBHOOK_SECRET` |
 
 Request `POST/PUT/PATCH` dari browser wajib membawa header `X-Requested-With: patok` (proteksi CSRF; sudah ditangani `apps/web/src/api/client.ts`).
 
 ## Rencana berikutnya
 
-- Antrean: masuk antrean saat semua env di satu group penuh, lalu dapat notifikasi saat ada yang kosong.
+- Tombol **Reset ke main** untuk service yang belum dikembalikan (butuh token GitLab ber-scope `api` untuk memicu pipeline).
+- Panel **Claim-ku** lintas env, pengingat yang digabung per orang, dan statistik pemakaian env.
 - Bot Teams interaktif (`@patok claim dev-003 3h`), butuh registrasi Azure Bot.
 - Sinkronisasi daftar env dari label namespace Kubernetes.
 - Ephemeral environment per merge request.

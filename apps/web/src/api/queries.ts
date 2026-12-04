@@ -13,6 +13,8 @@ import type {
   Lookup,
   Me,
   Person,
+  QueueEntry,
+  ServiceKind,
 } from './types'
 
 export const keys = {
@@ -60,10 +62,11 @@ export function useEnvironments(group?: string, includeInactive = false) {
   })
 }
 
-export function useEnvironment(name: string) {
+export function useEnvironment(name: string, enabled = true) {
   return useQuery({
     queryKey: keys.env(name),
     queryFn: () => api<Environment>(`/api/environments/${encodeURIComponent(name)}`),
+    enabled: enabled && !!name,
     ...LIVE,
   })
 }
@@ -157,6 +160,18 @@ export function useUpdateMembers() {
   )
 }
 
+// ---------------------------------------------------------------- queue
+
+export function useJoinQueue() {
+  return useClaimMutation(({ name, serviceId, wholeEnv }: { name: string; serviceId?: number; wholeEnv?: boolean }) =>
+    post<QueueEntry>(`/api/environments/${encodeURIComponent(name)}/queue`, { serviceId, wholeEnv }),
+  )
+}
+
+export function useLeaveQueue() {
+  return useClaimMutation(({ id }: { id: number }) => api<void>(`/api/queue/${id}`, { method: 'DELETE' }))
+}
+
 // ---------------------------------------------------------------- services & people
 
 export function useServices(group?: string) {
@@ -172,6 +187,18 @@ export function useCreateService() {
   return useMutation({
     mutationFn: (input: { group: string; project: string; name?: string }) => post<AppService>('/api/admin/services', input),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['services'] }),
+  })
+}
+
+export function useUpdateService() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, ...input }: { id: number; name?: string; kind?: ServiceKind }) =>
+      patch<AppService>(`/api/admin/services/${id}`, input),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['services'] })
+      qc.invalidateQueries({ queryKey: keys.envsAll })
+    },
   })
 }
 

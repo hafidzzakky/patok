@@ -23,6 +23,7 @@ type ServiceRef struct {
 	ID      int    `json:"id"`
 	Name    string `json:"name"`
 	Project string `json:"project"`
+	Kind    string `json:"kind"` // be | fe | other
 }
 
 // AppService is a service (GitLab project) registered in a group.
@@ -31,7 +32,27 @@ type AppService struct {
 	Group   string `json:"group"`
 	Name    string `json:"name"`
 	Project string `json:"project"`
+	Kind    string `json:"kind"`   // be | fe | other
 	Source  string `json:"source"` // admin | ci
+}
+
+// QueueEntry is someone waiting for a held service (or a whole env).
+type QueueEntry struct {
+	ID        int64       `json:"id"`
+	Env       string      `json:"env"`
+	WholeEnv  bool        `json:"wholeEnv"`
+	Service   *ServiceRef `json:"service"`
+	Username  string      `json:"username"`
+	CreatedAt time.Time   `json:"createdAt"`
+	Position  int         `json:"position"` // 1 = next in line for this target
+}
+
+// Scope is "dev-003" or "dev-003 (payment-svc)".
+func (q *QueueEntry) Scope() string {
+	if q.WholeEnv || q.Service == nil {
+		return q.Env
+	}
+	return q.Env + " (" + q.Service.Name + ")"
 }
 
 type Claim struct {
@@ -77,6 +98,8 @@ type Environment struct {
 	LastDeployment *Deployment `json:"lastDeployment"`
 	// Running is what each service in the env is running: its last successful deploy.
 	Running []Running `json:"running"`
+	// Queue lists the people waiting for something held in this env, oldest first.
+	Queue []QueueEntry `json:"queue"`
 }
 
 // Running is the version of one service (GitLab project) deployed in an env.
@@ -84,6 +107,7 @@ type Running struct {
 	Service *ServiceRef `json:"service"` // nil when the project is not a registered service
 	Project string      `json:"project"`
 	Name    string      `json:"name"`
+	Kind    string      `json:"kind"`
 	Deploy  Deployment  `json:"deploy"`
 	// FeatureBranch: the ref is not a base branch (main, develop, ...) or a release tag.
 	FeatureBranch bool `json:"featureBranch"`

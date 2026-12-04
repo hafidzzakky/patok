@@ -43,25 +43,30 @@ type Config struct {
 	// flagged as "dirty" (still running someone's feature branch).
 	BaseBranches map[string]bool
 
+	// GitLabWebhookSecret is the "Secret token" of the GitLab webhook (Merge request events) that
+	// releases claims when their MR is merged. Empty disables /webhooks/gitlab.
+	GitLabWebhookSecret string
+
 	// TeamsWebhookURL is the fallback Teams Workflows webhook used when a group has none.
 	TeamsWebhookURL string
 }
 
 func Load() (*Config, error) {
 	c := &Config{
-		Port:               env("PORT", "8080"),
-		DatabaseURL:        env("DATABASE_URL", "postgres://patok:patok@localhost:5432/patok?sslmode=disable"),
-		PublicURL:          strings.TrimRight(env("PUBLIC_URL", "http://localhost:8080"), "/"),
-		WebDir:             env("WEB_DIR", ""),
-		AuthMode:           env("AUTH_MODE", "gitlab"),
-		GitLabURL:          strings.TrimRight(env("GITLAB_URL", ""), "/"),
-		GitLabClientID:     env("GITLAB_CLIENT_ID", ""),
-		GitLabClientSecret: env("GITLAB_CLIENT_SECRET", ""),
-		SessionSecret:      env("SESSION_SECRET", ""),
-		AdminUsers:         csvSet(env("ADMIN_USERS", "")),
-		CIToken:            env("CI_TOKEN", ""),
-		TeamsWebhookURL:    env("TEAMS_WEBHOOK_URL", ""),
-		BaseBranches:       csvSet(env("BASE_BRANCHES", "main,master,develop,development,staging")),
+		Port:                env("PORT", "8080"),
+		DatabaseURL:         env("DATABASE_URL", "postgres://patok:patok@localhost:5432/patok?sslmode=disable"),
+		PublicURL:           strings.TrimRight(env("PUBLIC_URL", "http://localhost:8080"), "/"),
+		WebDir:              env("WEB_DIR", ""),
+		AuthMode:            env("AUTH_MODE", "gitlab"),
+		GitLabURL:           strings.TrimRight(env("GITLAB_URL", ""), "/"),
+		GitLabClientID:      env("GITLAB_CLIENT_ID", ""),
+		GitLabClientSecret:  env("GITLAB_CLIENT_SECRET", ""),
+		SessionSecret:       env("SESSION_SECRET", ""),
+		AdminUsers:          csvSet(env("ADMIN_USERS", "")),
+		CIToken:             env("CI_TOKEN", ""),
+		TeamsWebhookURL:     env("TEAMS_WEBHOOK_URL", ""),
+		GitLabWebhookSecret: env("GITLAB_WEBHOOK_SECRET", ""),
+		BaseBranches:        csvSet(env("BASE_BRANCHES", "main,master,develop,development,staging")),
 	}
 
 	var err error

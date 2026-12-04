@@ -1,7 +1,8 @@
 import { useMemo, useState, type CSSProperties, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
-import { useCreateEnvironment, useCreateService, useDeleteService, useEnvironments, useGroups, useServices, useUpdateEnvironment, useUpsertGroup } from '../api/queries'
-import type { Environment, Group } from '../api/types'
+import { useCreateEnvironment, useCreateService, useDeleteService, useEnvironments, useGroups, useServices, useUpdateEnvironment, useUpdateService, useUpsertGroup } from '../api/queries'
+import type { Environment, Group, ServiceKind } from '../api/types'
+import { KIND_LABEL } from '../components/KindBadge'
 import { Avatar } from '../components/Avatar'
 import { PlusIcon, SearchIcon, ServerIcon, UsersIcon, XIcon } from '../components/icons'
 import { Modal } from '../components/Modal'
@@ -201,6 +202,7 @@ function ServicesList({ group }: { group: Group }) {
   const services = useServices(group.slug)
   const create = useCreateService()
   const remove = useDeleteService()
+  const updateSvc = useUpdateService()
   const toast = useToast()
   const [project, setProject] = useState('')
 
@@ -239,6 +241,25 @@ function ServicesList({ group }: { group: Group }) {
                 <Truncate text={sv.project} className="font-mono text-[11px] text-base-content/50" />
               </div>
               {sv.source === 'ci' && <span className="shrink-0 rounded bg-base-content/8 px-1.5 text-[11px] text-base-content/60">CI</span>}
+              <select
+                className="select select-xs h-7 w-auto shrink-0 border-base-content/10 pr-6 text-xs"
+                value={sv.kind}
+                aria-label={`Tipe ${sv.name}`}
+                title="Tipe service (ditebak dari path GitLab)"
+                onChange={(e) =>
+                  updateSvc.mutate(
+                    { id: sv.id, kind: e.target.value as ServiceKind },
+                    {
+                      onSuccess: (r) => toast(`${r.name} sekarang ${KIND_LABEL[r.kind]}`),
+                      onError: (err) => toast(err.message, 'error'),
+                    },
+                  )
+                }
+              >
+                <option value="be">BE</option>
+                <option value="fe">FE</option>
+                <option value="other">Lainnya</option>
+              </select>
               <button
                 className="grid size-7 shrink-0 place-items-center rounded-full text-base-content/45 hover:bg-error/10 hover:text-error"
                 aria-label={`Hapus service ${sv.name}`}

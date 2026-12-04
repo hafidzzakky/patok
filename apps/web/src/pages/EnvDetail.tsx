@@ -4,6 +4,7 @@ import {
   useEnvironment,
   useExtend,
   useHistory,
+  useLeaveQueue,
   useRelease,
   useServices,
   useSessionExtend,
@@ -31,6 +32,8 @@ import {
   LayersIcon,
   XIcon,
 } from '../components/icons'
+import { KindBadge } from '../components/KindBadge'
+import { QueueButton } from '../components/QueueButton'
 import { Segmented } from '../components/Segmented'
 import {
   canDeploy,
@@ -93,6 +96,7 @@ export function EnvDetail({ me }: { me: Me }) {
         <Activity history={history.data} loading={history.isPending} now={now} />
         <aside className="enter space-y-6" style={{ '--i': 5 } as CSSProperties}>
           <InfoPanel env={e} />
+          <QueuePanel env={e} me={me} now={now} />
           <MembersPanel env={e} me={me} />
         </aside>
       </div>
@@ -408,9 +412,17 @@ function HeroActions({ env, canManage, mine, onClaim, me }: { env: Environment; 
           </button>
         </div>
       )}
+      {claim && !canManage && !canDeploy(claim, me) && env.active && (
+        <QueueButton
+          env={env}
+          me={me}
+          label={env.name}
+          className="btn h-12 w-full gap-2 border-base-300 bg-base-100 text-base font-medium hover:border-base-content/30 hover:bg-base-200"
+        />
+      )}
       {claim && !canManage && !canDeploy(claim, me) && (
         <p className="rounded-field bg-base-content/5 px-3 py-2.5 text-sm text-base-content/65">
-          Pipeline akan menolak deploy-mu ke env ini sampai @{claim.username} melepasnya.
+          Pipeline akan menolak deploy-mu ke env ini sampai @{claim.username} melepasnya. Antre untuk dikabari di Teams saat kosong.
         </p>
       )}
       {env.url && (
@@ -495,7 +507,10 @@ function Versions({ env, now }: { env: Environment; now: number }) {
               className="grid grid-cols-1 gap-1 px-5 py-3 text-base-content/50 sm:px-6 md:grid-cols-[var(--cols)] md:items-center md:gap-4"
             >
               <span role="cell" className="min-w-0">
-                <Truncate text={sv.name} className="font-medium text-base-content/70" />
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <Truncate text={sv.name} className="font-medium text-base-content/70" />
+                  <KindBadge kind={sv.kind} />
+                </span>
                 <Truncate text={sv.project} className="font-mono text-xs" />
               </span>
               <span role="cell" className="md:col-span-2">
@@ -530,7 +545,10 @@ function VersionRow({ run: r, holder, now }: { run: Running; holder: Claim | nul
       }`}
     >
       <span role="cell" className="min-w-0">
-        <Truncate text={r.name} className="font-medium" />
+        <span className="flex min-w-0 items-center gap-1.5">
+          <Truncate text={r.name} className="font-medium" />
+          <KindBadge kind={r.kind} />
+        </span>
         <Truncate text={r.project} className="font-mono text-xs text-base-content/50" />
       </span>
       <span role="cell" className="col-start-1 flex min-w-0 items-center gap-1.5 md:col-start-auto">
@@ -701,7 +719,7 @@ function claimEvents(c: Claim): Event[] {
       key: `r${c.id}`,
       at: c.releasedAt,
       kind: 'claim',
-      tone: reason === 'admin' ? 'error' : reason === 'expired' ? 'warning' : 'neutral',
+      tone: reason === 'admin' ? 'error' : reason === 'expired' ? 'warning' : reason === 'merged' ? 'success' : 'neutral',
       icon: reason === 'expired' ? <ClockIcon width={16} height={16} /> : <UnlockIcon width={16} height={16} />,
       title:
         reason === 'expired' ? (
@@ -712,13 +730,24 @@ function claimEvents(c: Claim): Event[] {
           <>
             Claim <b className="font-medium">@{c.username}</b> dilepas paksa admin
           </>
+        ) : reason === 'merged' ? (
+          <>
+            Claim <b className="font-medium">@{c.username}</b>
+            {c.service ? ` di ${c.service.name}` : ''} dilepas otomatis: MR <span className="font-mono">{c.branch}</span> di-merge
+          </>
         ) : (
           <>
             <b className="font-medium">@{c.username}</b> melepas env
           </>
         ),
       titleText:
-        reason === 'expired' ? `Claim @${c.username} habis waktu` : reason === 'admin' ? `Claim @${c.username} dilepas admin` : `@${c.username} melepas env`,
+        reason === 'expired'
+          ? `Claim @${c.username} habis waktu`
+          : reason === 'admin'
+            ? `Claim @${c.username} dilepas admin`
+            : reason === 'merged'
+              ? `Claim @${c.username} dilepas otomatis: MR ${c.branch} di-merge`
+              : `@${c.username} melepas env`,
       meta: `Dipegang ${formatDuration((new Date(c.releasedAt).getTime() - new Date(c.startedAt).getTime()) / 60_000)}`,
       metaText: '',
     })
@@ -886,6 +915,54 @@ function InfoPanel({ env }: { env: Environment }) {
           </div>
         )}
       </dl>
+    </section>
+  )
+}
+
+/** Who is waiting for what here; the first in line for each service is told in Teams when it frees up. */
+function QueuePanel({ env, me, now }: { env: Environment; me: Me; now: number }) {
+  const leave = useLeaveQueue()
+  const toast = useToast()
+  if (env.queue.length === 0) return null
+  return (
+    <section aria-labelledby="queue-h" className="surface p-5">
+      <h2 id="queue-h" className="flex items-center gap-2 text-base font-semibold">
+        <ClockIcon width={17} height={17} /> Antrean
+        <span className="font-normal text-base-content/50">{env.queue.length}</span>
+      </h2>
+      <p className="mt-1 text-sm text-base-content/55">
+        Saat kosong, yang pertama dikabari di Teams dan punya giliran 15 menit sebelum yang berikutnya dikabari.
+      </p>
+      <ul className="mt-3 space-y-2.5">
+        {env.queue.map((q) => {
+          const own = q.username.toLowerCase() === me.user.username.toLowerCase()
+          return (
+            <li key={q.id} className="flex min-w-0 items-center gap-2.5">
+              <span className="tabular grid size-6 shrink-0 place-items-center rounded-full bg-base-content/8 text-xs font-medium text-base-content/65">
+                {q.position}
+              </span>
+              <Avatar username={q.username} size="sm" />
+              <div className="min-w-0 flex-1">
+                <Truncate text={`@${q.username}${own ? ' (kamu)' : ''}`} className="text-sm font-medium" />
+                <Truncate
+                  text={`${q.wholeEnv ? 'seluruh env' : q.service?.name} · sejak ${ago(q.createdAt, now)}`}
+                  className="text-xs text-base-content/55"
+                />
+              </div>
+              {(own || me.user.isAdmin) && (
+                <button
+                  className="grid size-7 shrink-0 place-items-center rounded-full text-base-content/40 hover:bg-error/10 hover:text-error"
+                  aria-label={own ? 'Keluar dari antrean' : `Hapus @${q.username} dari antrean`}
+                  disabled={leave.isPending}
+                  onClick={() => leave.mutate({ id: q.id }, { onSuccess: () => toast(own ? 'Keluar dari antrean' : `@${q.username} dihapus dari antrean`, 'info') })}
+                >
+                  <XIcon width={13} height={13} />
+                </button>
+              )}
+            </li>
+          )
+        })}
+      </ul>
     </section>
   )
 }
