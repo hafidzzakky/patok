@@ -56,7 +56,9 @@ export function Dashboard({ me }: { me: Me }) {
               c.branch.toLowerCase().includes(q) ||
               c.service?.name.toLowerCase().includes(q) ||
               c.members.some((m) => m.toLowerCase().includes(q)),
-          )),
+          ) ||
+          // "Where is feat/refund-flow deployed?": match what runs in the env, too.
+          e.running.some((r) => r.deploy.ref.toLowerCase().includes(q) || r.name.toLowerCase().includes(q))),
     )
   }, [envs.data, group, onlyMine, query, me.user])
 
@@ -145,7 +147,7 @@ export function Dashboard({ me }: { me: Me }) {
           <SearchIcon width={16} height={16} className="opacity-50" />
           <input
             type="search"
-            placeholder="Cari env, service, user, atau branch"
+            placeholder="Cari env, service, user, branch"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />

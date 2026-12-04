@@ -3,10 +3,10 @@ import { useClaim, useServices } from '../api/queries'
 import type { Environment, Policy, User } from '../api/types'
 import { clock, formatDuration } from '../lib/time'
 import { Avatar } from './Avatar'
-import { AlertIcon, BranchIcon, ClockIcon, InfinityIcon, LockIcon, ServerIcon, UsersIcon } from './icons'
+import { AlertIcon, BranchIcon, ClockIcon, InfinityIcon, LinkIcon, LockIcon, ServerIcon, UsersIcon } from './icons'
 import { BranchCombobox, PeoplePicker } from './Pickers'
 import { Segmented } from './Segmented'
-import { serviceClaims, wholeClaim } from './status'
+import { scopeName, serviceClaims, sessions, wholeClaim } from './status'
 import { useToast } from './Toast'
 import { Truncate } from './Truncate'
 
@@ -40,8 +40,9 @@ export function ClaimDialog({ env, me, policy, onClose }: Props) {
   const claim = useClaim()
   const toast = useToast()
   const services = useServices(env?.group)
-  const [serviceId, setServiceId] = useState(0)
   const [scope, setScope] = useState<Scope>('service')
+  const [picked, setPicked] = useState<number[]>([])
+  const [envServiceId, setEnvServiceId] = useState(0)
   const [minutes, setMinutes] = useState(policy.defaultClaimMinutes)
   const [branch, setBranch] = useState('')
   const [purpose, setPurpose] = useState('')
@@ -51,8 +52,9 @@ export function ClaimDialog({ env, me, policy, onClose }: Props) {
     const d = ref.current
     if (!d) return
     if (env) {
-      setServiceId(0)
       setScope('service')
+      setPicked([])
+      setEnvServiceId(0)
       setMinutes(policy.defaultClaimMinutes)
       setBranch('')
       setPurpose('')
@@ -65,37 +67,53 @@ export function ClaimDialog({ env, me, policy, onClose }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [env?.name])
 
-  const taken = new Map(serviceClaims(env ?? ({ claims: [] } as unknown as Environment)).map((c) => [c.service?.id, c]))
   const busy = env ? serviceClaims(env) : []
+  const taken = new Map(busy.map((c) => [c.service?.id, c]))
   const blockedWhole = env ? !!wholeClaim(env) || busy.length > 0 : false
-  const service = services.data?.find((s) => s.id === serviceId)
-  // Without a service, the only possible scope is the whole env.
-  const effectiveScope: Scope = !service ? 'env' : blockedWhole ? 'service' : scope
+  const list = services.data ?? []
+  // Without registered services, the only possible scope is the whole env.
+  const effectiveScope: Scope = list.length === 0 ? 'env' : blockedWhole ? 'service' : scope
+  const chosen = list.filter((s) => picked.includes(s.id))
+  // My other service claims here: new ones join them (shared members and end time).
+  const mySession = sessions(busy).find((x) => x.username.toLowerCase() === me.username.toLowerCase())
+  const joining = effectiveScope === 'service' && !!mySession
+  const branchProject =
+    effectiveScope === 'env' ? list.find((s) => s.id === envServiceId)?.project : chosen[0]?.project
 
   const presets = Array.from(new Set([...PRESETS, policy.defaultClaimMinutes]))
     .filter((m) => m <= policy.maxClaimMinutes)
     .sort((a, b) => a - b)
   const options = policy.allowIndefinite ? [...presets, INDEFINITE] : presets
   const indefinite = minutes === INDEFINITE
-  const until = new Date(Date.now() + minutes * 60_000).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
-  const target = effectiveScope === 'env' ? env?.name : `${env?.name} · ${service?.name}`
+  let untilMs = Date.now() + minutes * 60_000
+  if (joining && mySession?.expiresAt) untilMs = Math.max(untilMs, new Date(mySession.expiresAt).getTime())
+  const until = new Date(untilMs).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
+  const ready = effectiveScope === 'env' || chosen.length > 0
+
+  function toggle(id: number) {
+    setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]))
+    setBranch('')
+  }
 
   function submit(e: FormEvent) {
     e.preventDefault()
-    if (!env) return
+    if (!env || !ready) return
     claim.mutate(
       {
         name: env.name,
-        serviceId: serviceId || undefined,
-        wholeEnv: effectiveScope === 'env',
+        ...(effectiveScope === 'env'
+          ? { wholeEnv: true, serviceId: envServiceId || undefined }
+          : { wholeEnv: false, serviceIds: picked }),
         ...(indefinite ? { indefinite: true } : { durationMinutes: minutes }),
         branch,
         purpose,
         members,
       },
       {
-        onSuccess: (c) => {
-          toast(c.expiresAt ? `${target} di-claim sampai ${clock(c.expiresAt)}` : `${target} di-claim tanpa batas waktu`)
+        onSuccess: (cs) => {
+          const target = scopeName(env.name, effectiveScope === 'env' ? [] : cs.map((c) => c.service?.name ?? ''))
+          const exp = cs[0]?.expiresAt
+          toast(exp ? `${target} di-claim sampai ${clock(exp)}` : `${target} di-claim tanpa batas waktu`)
           onClose()
         },
       },
@@ -112,7 +130,7 @@ export function ClaimDialog({ env, me, policy, onClose }: Props) {
           <p className="text-sm text-base-content/60">
             {effectiveScope === 'env'
               ? 'Seluruh env terkunci: orang lain tidak bisa deploy apa pun ke sini.'
-              : `Hanya ${service?.name} yang terkunci; service lain di env ini tetap bisa dipakai orang lain.`}
+              : 'Hanya service yang kamu pilih yang terkunci; service lain di env ini tetap bisa dipakai orang lain.'}
           </p>
         </div>
 
@@ -120,47 +138,17 @@ export function ClaimDialog({ env, me, policy, onClose }: Props) {
           <div className="rounded-field bg-info/10 px-3 py-2.5 text-sm">
             <p className="font-medium text-info">Service yang sedang dipakai di {env?.name}</p>
             <ul className="mt-1.5 space-y-1">
-              {busy.map((c) => (
-                <li key={c.id} className="flex min-w-0 items-center gap-2">
-                  <Avatar username={c.username} size="xs" />
-                  <Truncate text={`${c.service?.name} · @${c.username}`} className="text-base-content/75" />
+              {sessions(busy).map((x) => (
+                <li key={x.username} className="flex min-w-0 items-center gap-2">
+                  <Avatar username={x.username} size="xs" />
+                  <Truncate text={`${x.names.join(', ')} · @${x.username}`} className="text-base-content/75" />
                 </li>
               ))}
             </ul>
           </div>
         )}
 
-        <Field
-          icon={<ServerIcon width={14} height={14} />}
-          label="Service"
-          hint={
-            services.data?.length === 0
-              ? 'Belum ada service terdaftar di group ini. Service otomatis terdaftar saat pertama kali di-deploy lewat pipeline, atau bisa ditambah admin.'
-              : 'Project GitLab yang kamu kerjakan. Dipakai juga untuk mencari branch.'
-          }
-        >
-          <select
-            className="select w-full"
-            value={serviceId}
-            onChange={(e) => {
-              setServiceId(Number(e.target.value))
-              setBranch('')
-            }}
-          >
-            <option value={0}>— Tanpa service (claim seluruh env) —</option>
-            {services.data?.map((s) => {
-              const holder = taken.get(s.id)
-              return (
-                <option key={s.id} value={s.id} disabled={!!holder}>
-                  {s.name}
-                  {holder ? ` — dipakai @${holder.username}` : ` — ${s.project}`}
-                </option>
-              )
-            })}
-          </select>
-        </Field>
-
-        {service && (
+        {list.length > 0 && (
           <Field icon={<LockIcon width={14} height={14} />} label="Yang dikunci">
             <Segmented
               label="Yang dikunci"
@@ -168,14 +156,107 @@ export function ClaimDialog({ env, me, policy, onClose }: Props) {
               value={effectiveScope}
               onChange={(v) => setScope(v)}
               options={[
-                { value: 'service', label: `Hanya ${service.name}` },
-                { value: 'env', label: 'Seluruh env', title: blockedWhole ? 'Ada service lain yang sedang dipakai' : undefined },
+                { value: 'service', label: 'Per service' },
+                { value: 'env', label: 'Seluruh env', title: blockedWhole ? 'Ada service yang sedang dipakai' : undefined },
               ]}
             />
             {blockedWhole && scope === 'env' && (
-              <p className="text-xs text-warning">Seluruh env tidak bisa dikunci selama ada service lain yang dipakai.</p>
+              <p className="text-xs text-warning">Seluruh env tidak bisa dikunci selama ada service yang dipakai.</p>
             )}
           </Field>
+        )}
+
+        {effectiveScope === 'service' ? (
+          <Field
+            icon={<ServerIcon width={14} height={14} />}
+            label={
+              <>
+                Service <span className="font-normal text-base-content/50">· boleh lebih dari satu</span>
+              </>
+            }
+            hint="Project GitLab yang akan kamu deploy. Fitur lintas service? Pilih semuanya sekaligus."
+          >
+            <ul className="grid grid-cols-1 gap-1.5 sm:grid-cols-2" aria-label="Pilih service">
+              {list.map((s) => {
+                const holder = taken.get(s.id)
+                const on = picked.includes(s.id)
+                return (
+                  <li key={s.id} className="min-w-0">
+                    <label
+                      className={`flex min-w-0 cursor-pointer items-center gap-2.5 rounded-field border px-3 py-2 transition-colors ${
+                        holder
+                          ? 'cursor-not-allowed border-base-content/8 opacity-55'
+                          : on
+                            ? 'border-primary/50 bg-primary/8'
+                            : 'border-base-300 hover:border-base-content/25'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        className="checkbox checkbox-sm checkbox-primary"
+                        checked={on}
+                        disabled={!!holder}
+                        onChange={() => toggle(s.id)}
+                      />
+                      <span className="min-w-0 flex-1">
+                        <Truncate text={s.name} className="text-sm font-medium" />
+                        <Truncate
+                          text={holder ? `dipakai @${holder.username}` : s.project}
+                          className={`text-xs ${holder ? 'text-info' : 'font-mono text-base-content/50'}`}
+                        />
+                      </span>
+                    </label>
+                  </li>
+                )
+              })}
+            </ul>
+          </Field>
+        ) : (
+          list.length > 0 && (
+            <Field
+              icon={<ServerIcon width={14} height={14} />}
+              label="Service (opsional)"
+              hint="Hanya sebagai keterangan dan untuk mencari branch; seluruh env tetap terkunci."
+            >
+              <select
+                className="select w-full"
+                value={envServiceId}
+                onChange={(e) => {
+                  setEnvServiceId(Number(e.target.value))
+                  setBranch('')
+                }}
+              >
+                <option value={0}>— Tanpa service —</option>
+                {list.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name} — {s.project}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          )
+        )}
+        {list.length === 0 && (
+          <p className="text-xs text-base-content/60">
+            Belum ada service terdaftar di group ini, jadi claim berlaku untuk seluruh env. Service otomatis terdaftar
+            saat pertama kali di-deploy lewat pipeline, atau bisa ditambah admin.
+          </p>
+        )}
+
+        {joining && mySession && (
+          <div role="note" className="flex items-start gap-2.5 rounded-field bg-primary/8 px-3 py-2.5 text-sm">
+            <LinkIcon width={16} height={16} className="mt-0.5 shrink-0 text-primary" />
+            <p className="text-base-content/75">
+              Digabung dengan claim-mu di env ini (<span className="font-medium text-base-content">{mySession.names.join(', ')}</span>):
+              anggota tim disatukan dan semuanya berakhir bersamaan
+              {mySession.expiresAt && !indefinite ? (
+                <>
+                  , pukul <span className="font-semibold text-base-content">{until}</span>
+                </>
+              ) : null}
+              .
+            </p>
+          </div>
         )}
 
         <Field icon={<ClockIcon width={14} height={14} />} label="Durasi">
@@ -221,9 +302,15 @@ export function ClaimDialog({ env, me, policy, onClose }: Props) {
         <Field
           icon={<BranchIcon width={14} height={14} />}
           label="Branch"
-          hint={service ? undefined : 'Pilih service di atas untuk mencari branch dari GitLab.'}
+          hint={
+            !branchProject
+              ? 'Pilih service di atas untuk mencari branch dari GitLab.'
+              : chosen.length > 1
+                ? `Branch dicari dari ${chosen[0].name}; dicatat untuk semua service terpilih.`
+                : undefined
+          }
         >
-          <BranchCombobox project={service?.project} value={branch} onChange={setBranch} />
+          <BranchCombobox project={branchProject} value={branch} onChange={setBranch} />
         </Field>
 
         <Field label={<>Keperluan {indefinite && <span className="text-warning">*</span>}</>}>
@@ -254,9 +341,15 @@ export function ClaimDialog({ env, me, policy, onClose }: Props) {
           <button type="button" className="btn btn-ghost h-11" onClick={onClose}>
             Batal
           </button>
-          <button type="submit" className="btn btn-primary h-11 px-6 text-[15px]" disabled={claim.isPending}>
+          <button type="submit" className="btn btn-primary h-11 px-6 text-[15px]" disabled={claim.isPending || !ready}>
             {claim.isPending ? <span className="loading loading-spinner loading-sm" /> : <LockIcon width={17} height={17} className="btn-nudge" />}
-            {effectiveScope === 'env' ? 'Claim seluruh env' : `Claim ${service?.name}`}
+            {effectiveScope === 'env'
+              ? 'Claim seluruh env'
+              : chosen.length === 0
+                ? 'Pilih service'
+                : chosen.length === 1
+                  ? `Claim ${chosen[0].name}`
+                  : `Claim ${chosen.length} service`}
           </button>
         </div>
       </form>

@@ -13,6 +13,8 @@ export interface Policy {
   maxClaimsPerUserPerGroup: number
   allowIndefinite: boolean
   indefiniteReminderHours: number
+  /** Shared branches; a service left on another ref after its claim ends is flagged. */
+  baseBranches: string[]
 }
 
 export interface Me {
@@ -85,6 +87,21 @@ export interface Environment {
   /** Open claims: one whole-env claim, or any number of claims on different services. */
   claims: Claim[]
   lastDeployment: Deployment | null
+  /** What each service runs in this env: its last successful deploy. */
+  running: Running[]
+}
+
+/** The version of one service (GitLab project) deployed in an env. */
+export interface Running {
+  /** null when the project is not a registered service. */
+  service: ServiceRef | null
+  project: string
+  name: string
+  deploy: Deployment
+  /** Not a base branch (main, develop, ...) or a release tag. */
+  featureBranch: boolean
+  /** Still on a feature branch although nobody holds the service any more. */
+  dirty: boolean
 }
 
 export interface History {
@@ -94,6 +111,8 @@ export interface History {
 
 export interface ClaimRequest {
   serviceId?: number
+  /** Several services in one claim; they join the holder's session in the env. */
+  serviceIds?: number[]
   wholeEnv: boolean
   durationMinutes?: number
   indefinite?: boolean

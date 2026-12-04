@@ -57,6 +57,7 @@ func setup(t *testing.T) (*patok.Service, *clock, *recorder) {
 	svc := patok.NewService(pool, patok.Policy{
 		DefaultClaim: 4 * time.Hour, MaxClaim: 12 * time.Hour, MaxClaimsPerGroup: 2, ReminderBefore: 30 * time.Minute,
 		AllowIndefinite: true, IndefiniteReminder: 24 * time.Hour,
+		BaseBranches: map[string]bool{"main": true, "develop": true},
 	}, rec, "https://example.invalid/webhook")
 	clk := &clock{t: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)}
 	svc.Now = clk.now
@@ -554,5 +555,136 @@ func TestLimitCountsEnvsNotServices(t *testing.T) {
 	}
 	if _, err := svc.Claim(ctx, "andi", "dev-003", patok.ClaimInput{ServiceID: ids[0]}); code(err) != "limit_reached" {
 		t.Fatalf("third env: %v", err)
+	}
+}
+
+func TestMultiServiceSession(t *testing.T) {
+	svc, clk, rec := setup(t)
+	ctx := context.Background()
+	isAdmin := func(u string) bool { return u == "lead" }
+	mk := func(p string) *patok.AppService {
+		sv, err := svc.CreateService(ctx, "lead", patok.ServiceInput{Group: "minerva", Project: p})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sv
+	}
+	pay, cart, order := mk("minerva/backend/payment-svc"), mk("minerva/backend/cart-svc"), mk("minerva/backend/order-svc")
+
+	// One claim, two services, one Teams message naming both.
+	list, err := svc.ClaimMany(ctx, "andi", "dev-001", patok.ClaimInput{ServiceIDs: []int{pay.ID, cart.ID, pay.ID},
+		Duration: time.Hour, Branch: "feat/refund", Members: []string{"hana"}})
+	if err != nil || len(list) != 2 {
+		t.Fatalf("multi claim: %+v %v", list, err)
+	}
+	time.Sleep(50 * time.Millisecond)
+	rec.mu.Lock()
+	last := rec.events[len(rec.events)-1]
+	rec.mu.Unlock()
+	if last.Kind != patok.EventClaimed || last.Scope() != "dev-001 (payment-svc, cart-svc)" {
+		t.Fatalf("combined event: %+v scope=%q", last.Kind, last.Scope())
+	}
+	// A taken service in the list fails the whole claim.
+	if _, err := svc.ClaimMany(ctx, "budi", "dev-001", patok.ClaimInput{ServiceIDs: []int{order.ID, cart.ID}}); code(err) != "env_held" {
+		t.Fatalf("partly taken: %v", err)
+	}
+	if e, _ := svc.GetEnvironment(ctx, "dev-001"); len(e.Claims) != 2 {
+		t.Fatalf("nothing of budi's should be created: %d claims", len(e.Claims))
+	}
+
+	// CI deploy of a third service joins the session: same end time (the later one) and members.
+	clk.add(30 * time.Minute)
+	res, err := svc.CICheck(ctx, patok.CICheckInput{Env: "dev-001", User: "andi", Project: "minerva/backend/order-svc", Ref: "feat/refund"}, isAdmin)
+	if err != nil || res.Action != "auto_claimed" {
+		t.Fatalf("ci join: %+v %v", res, err)
+	}
+	e, _ := svc.GetEnvironment(ctx, "dev-001")
+	want := clk.t.Add(4 * time.Hour) // default 4h from now is later than the 1h web claim
+	for _, c := range e.Claims {
+		if !c.ExpiresAt.Equal(want) || len(c.Members) != 1 || c.Members[0] != "hana" {
+			t.Fatalf("session not aligned: %s until %v members %v (want %v)", c.Service.Name, c.ExpiresAt, c.Members, want)
+		}
+	}
+	// hana (member) may deploy the auto-claimed service too.
+	if res, err := svc.CICheck(ctx, patok.CICheckInput{Env: "dev-001", User: "hana", Project: "minerva/backend/order-svc"}, isAdmin); err != nil || res.Action != "owned" {
+		t.Fatalf("member on joined service: %+v %v", res, err)
+	}
+
+	// Session actions: only holder or admin; extend moves all together; members on all.
+	if _, err := svc.ExtendSession(ctx, "budi", "dev-001", "andi", time.Hour, false); code(err) != "forbidden" {
+		t.Fatalf("budi extends andi: %v", err)
+	}
+	ext, err := svc.ExtendSession(ctx, "andi", "dev-001", "", time.Hour, false)
+	if err != nil || len(ext) != 3 || !ext[0].ExpiresAt.Equal(want.Add(time.Hour)) {
+		t.Fatalf("extend session: %+v %v", ext, err)
+	}
+	if _, err := svc.UpdateSessionMembers(ctx, "andi", "dev-001", "", []string{"irfan"}, false); err != nil {
+		t.Fatal(err)
+	}
+	e, _ = svc.GetEnvironment(ctx, "dev-001")
+	for _, c := range e.Claims {
+		if len(c.Members) != 1 || c.Members[0] != "irfan" {
+			t.Fatalf("members not set on all: %v", c.Members)
+		}
+	}
+	rel, err := svc.ReleaseSession(ctx, "lead", "dev-001", "andi", true)
+	if err != nil || len(rel) != 3 {
+		t.Fatalf("admin release session: %d %v", len(rel), err)
+	}
+	if e, _ := svc.GetEnvironment(ctx, "dev-001"); len(e.Claims) != 0 {
+		t.Fatalf("env should be free: %+v", e.Claims)
+	}
+	if _, err := svc.ReleaseSession(ctx, "andi", "dev-001", "", false); code(err) != "not_held" {
+		t.Fatalf("nothing left: %v", err)
+	}
+	if _, err := svc.ClaimMany(ctx, "andi", "dev-001", patok.ClaimInput{WholeEnv: true, ServiceIDs: []int{pay.ID, cart.ID}}); code(err) != "invalid" {
+		t.Fatalf("whole env with two services: %v", err)
+	}
+}
+
+func TestRunningVersions(t *testing.T) {
+	svc, clk, _ := setup(t)
+	ctx := context.Background()
+	isAdmin := func(string) bool { return false }
+	deploy := func(user, project, ref, status string) {
+		t.Helper()
+		if _, err := svc.RecordDeployment(ctx, patok.DeploymentInput{Env: "dev-002", User: user, Project: project, Ref: ref, SHA: "abc", Status: status}); err != nil {
+			t.Fatal(err)
+		}
+		clk.add(time.Minute)
+	}
+	if _, err := svc.CICheck(ctx, patok.CICheckInput{Env: "dev-002", User: "budi", Project: "minerva/backend/payment-svc", Ref: "feat/refund"}, isAdmin); err != nil {
+		t.Fatal(err)
+	}
+	deploy("budi", "minerva/backend/payment-svc", "feat/refund", "success")
+	deploy("budi", "minerva/backend/payment-svc", "feat/broken", "failed") // failed deploys don't change what runs
+	deploy("citra", "minerva/frontend/web-portal", "main", "success")
+	deploy("dimas", "minerva/backend/cart-svc", "v2.3.0", "success")
+
+	e, err := svc.GetEnvironment(ctx, "dev-002")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]patok.Running{}
+	for _, r := range e.Running {
+		got[r.Name] = r
+	}
+	if len(got) != 3 || got["payment-svc"].Deploy.Ref != "feat/refund" || got["payment-svc"].Service == nil {
+		t.Fatalf("running: %+v", e.Running)
+	}
+	if !got["payment-svc"].FeatureBranch || got["payment-svc"].Dirty {
+		t.Fatalf("held feature branch should not be dirty: %+v", got["payment-svc"])
+	}
+	if got["web-portal"].FeatureBranch || got["cart-svc"].FeatureBranch {
+		t.Fatalf("main and release tags are base: %+v", e.Running)
+	}
+	if _, err := svc.ReleaseSession(ctx, "budi", "dev-002", "", false); err != nil {
+		t.Fatal(err)
+	}
+	e, _ = svc.GetEnvironment(ctx, "dev-002")
+	for _, r := range e.Running {
+		if r.Name == "payment-svc" && !r.Dirty {
+			t.Fatalf("released feature branch should be dirty: %+v", r)
+		}
 	}
 }

@@ -39,6 +39,10 @@ type Config struct {
 	AllowIndefinite    bool
 	IndefiniteReminder time.Duration
 
+	// BaseBranches are shared branches; a service left on any other ref after its claim ends is
+	// flagged as "dirty" (still running someone's feature branch).
+	BaseBranches map[string]bool
+
 	// TeamsWebhookURL is the fallback Teams Workflows webhook used when a group has none.
 	TeamsWebhookURL string
 }
@@ -57,6 +61,7 @@ func Load() (*Config, error) {
 		AdminUsers:         csvSet(env("ADMIN_USERS", "")),
 		CIToken:            env("CI_TOKEN", ""),
 		TeamsWebhookURL:    env("TEAMS_WEBHOOK_URL", ""),
+		BaseBranches:       csvSet(env("BASE_BRANCHES", "main,master,develop,development,staging")),
 	}
 
 	var err error

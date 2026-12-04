@@ -22,6 +22,58 @@ export const serviceClaims = (env: Environment) => env.claims.filter((c) => !c.w
 export const isExpiring = (c: Claim, now: number) => remaining(c.expiresAt, now) <= EXPIRING_MINUTES
 
 /**
+ * Everything one person holds in an env. Patok keeps a session's service claims together: one
+ * member list, and timed claims end at the same time, so they are shown and managed as one.
+ */
+export interface Session {
+  username: string
+  claims: Claim[]
+  /** Service names, in claim order. */
+  names: string[]
+  members: string[]
+  /** Latest end time of the timed claims; null when every claim is without a time limit. */
+  expiresAt: string | null
+  /** Some claims have a time limit (so "+1 jam" applies). */
+  timed: boolean
+  startedAt: string
+  source: Claim['source']
+  branches: string[]
+}
+
+export function sessions(claims: Claim[]): Session[] {
+  const by = new Map<string, Claim[]>()
+  for (const c of claims) {
+    const k = c.username.toLowerCase()
+    by.set(k, [...(by.get(k) ?? []), c])
+  }
+  return [...by.values()].map((cs) => {
+    const timed = cs.filter((c) => c.expiresAt)
+    const expiresAt = timed.reduce<string | null>((m, c) => (!m || c.expiresAt! > m ? c.expiresAt : m), null)
+    return {
+      username: cs[0].username,
+      claims: cs,
+      names: cs.map((c) => (c.wholeEnv ? 'seluruh env' : c.service?.name ?? '—')),
+      members: [...new Set(cs.flatMap((c) => c.members))],
+      expiresAt,
+      timed: timed.length > 0,
+      startedAt: cs.reduce((m, c) => (c.startedAt < m ? c.startedAt : m), cs[0].startedAt),
+      source: cs.every((c) => c.source === 'ci') ? 'ci' : 'web',
+      branches: [...new Set(cs.map((c) => c.branch).filter(Boolean))],
+    }
+  })
+}
+
+export const sessionExpiring = (s: Session, now: number) => !!s.expiresAt && remaining(s.expiresAt, now) <= EXPIRING_MINUTES
+export const sessionCanDeploy = (s: Session, me: User) => s.claims.some((c) => canDeploy(c, me))
+
+/** "dev-003 (payment-svc, cart-svc)" */
+export const scopeName = (env: string, names: string[]) =>
+  names.length && !names.includes('seluruh env') ? `${env} (${names.join(', ')})` : env
+
+/** Services that still run a feature branch nobody holds any more. */
+export const dirtyServices = (env: Environment) => (env.running ?? []).filter((r) => r.dirty)
+
+/**
  * One status for the whole env card:
  * - a whole-env claim decides it as before (mine / held / expiring);
  * - otherwise, any service claim makes it "partial" (still claimable for other services), or "mine"

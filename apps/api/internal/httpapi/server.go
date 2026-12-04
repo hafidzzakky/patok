@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -48,6 +49,10 @@ func New(svc *patok.Service, a *auth.Auth, gl *gitlab.Client, db *pgxpool.Pool, 
 	api.Post("/claims/:id/extend", s.extend)
 	api.Post("/claims/:id/release", s.release)
 	api.Put("/claims/:id/members", s.members)
+	// A session is everything one person holds in an env (several services, usually).
+	api.Post("/environments/:name/session/extend", s.sessionExtend)
+	api.Post("/environments/:name/session/release", s.sessionRelease)
+	api.Put("/environments/:name/session/members", s.sessionMembers)
 	api.Get("/services", s.listServices)
 	api.Get("/users", s.listUsers)
 	api.Get("/gitlab/users", s.searchUsers)
@@ -112,6 +117,7 @@ func (s *Server) me(c *fiber.Ctx) error {
 			"maxClaimsPerUserPerGroup": p.MaxClaimsPerGroup,
 			"allowIndefinite":          p.AllowIndefinite,
 			"indefiniteReminderHours":  int(p.IndefiniteReminder.Hours()),
+			"baseBranches":             sortedKeys(p.BaseBranches),
 		},
 	})
 }
@@ -156,6 +162,8 @@ type claimBody struct {
 	DurationMinutes int      `json:"durationMinutes"`
 	Indefinite      bool     `json:"indefinite"`
 	ServiceID       int      `json:"serviceId"`
+	ServiceIDs      []int    `json:"serviceIds"`
+	Holder          string   `json:"holder"` // session routes: whose session (default: me)
 	WholeEnv        bool     `json:"wholeEnv"`
 	Branch          string   `json:"branch"`
 	Purpose         string   `json:"purpose"`
@@ -167,9 +175,9 @@ func (s *Server) claim(c *fiber.Ctx) error {
 	if err := c.BodyParser(&b); err != nil {
 		return bad("body tidak valid")
 	}
-	cl, err := s.svc.Claim(c.Context(), auth.CurrentUser(c).Username, c.Params("name"), patok.ClaimInput{
+	cl, err := s.svc.ClaimMany(c.Context(), auth.CurrentUser(c).Username, c.Params("name"), patok.ClaimInput{
 		Duration: time.Duration(b.DurationMinutes) * time.Minute, Indefinite: b.Indefinite,
-		ServiceID: b.ServiceID, WholeEnv: b.WholeEnv,
+		ServiceID: b.ServiceID, ServiceIDs: b.ServiceIDs, WholeEnv: b.WholeEnv,
 		Branch: b.Branch, Purpose: b.Purpose, Members: b.Members, Source: "web",
 	})
 	if err != nil {
@@ -229,6 +237,51 @@ func (s *Server) members(c *fiber.Ctx) error {
 	}
 	u := auth.CurrentUser(c)
 	cl, err := s.svc.UpdateMembers(c.Context(), u.Username, id, b.Members, u.IsAdmin)
+	if err != nil {
+		return err
+	}
+	return c.JSON(cl)
+}
+
+func (s *Server) sessionExtend(c *fiber.Ctx) error {
+	var b claimBody
+	if err := c.BodyParser(&b); err != nil {
+		return bad("body tidak valid")
+	}
+	u := auth.CurrentUser(c)
+	cl, err := s.svc.ExtendSession(c.Context(), u.Username, c.Params("name"), b.Holder,
+		time.Duration(b.DurationMinutes)*time.Minute, u.IsAdmin)
+	if err != nil {
+		return err
+	}
+	return c.JSON(cl)
+}
+
+func (s *Server) sessionRelease(c *fiber.Ctx) error {
+	var b claimBody
+	if len(c.Body()) > 0 {
+		if err := c.BodyParser(&b); err != nil {
+			return bad("body tidak valid")
+		}
+	}
+	u := auth.CurrentUser(c)
+	cl, err := s.svc.ReleaseSession(c.Context(), u.Username, c.Params("name"), b.Holder, u.IsAdmin)
+	if err != nil {
+		return err
+	}
+	return c.JSON(cl)
+}
+
+func (s *Server) sessionMembers(c *fiber.Ctx) error {
+	var b struct {
+		Holder  string   `json:"holder"`
+		Members []string `json:"members"`
+	}
+	if err := c.BodyParser(&b); err != nil {
+		return bad("body tidak valid")
+	}
+	u := auth.CurrentUser(c)
+	cl, err := s.svc.UpdateSessionMembers(c.Context(), u.Username, c.Params("name"), b.Holder, b.Members, u.IsAdmin)
 	if err != nil {
 		return err
 	}
@@ -387,4 +440,13 @@ func (s *Server) ciDeployment(c *fiber.Ctx) error {
 		return err
 	}
 	return c.Status(http.StatusCreated).JSON(d)
+}
+
+func sortedKeys(m map[string]bool) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }

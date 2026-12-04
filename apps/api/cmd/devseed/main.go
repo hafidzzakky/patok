@@ -57,6 +57,10 @@ func run() error {
 		_, err := svc.Claim(ctx, user, env, in)
 		return err
 	}
+	claimMany := func(user, env string, in patok.ClaimInput) error {
+		_, err := svc.ClaimMany(ctx, user, env, in)
+		return err
+	}
 	deploy := func(user, env, ref, project, status string) error {
 		_, err := svc.RecordDeployment(ctx, patok.DeploymentInput{
 			Env: env, User: user, Ref: ref, SHA: fmt.Sprintf("%x", time.Now().UnixNano())[:12],
@@ -86,6 +90,7 @@ func run() error {
 		service("minerva", "minerva/backend/payment-svc"),
 		service("minerva", "minerva/backend/cart-svc"),
 		service("minerva", "minerva/frontend/web-portal"),
+		service("minerva", "minerva/backend/order-svc"),
 		service("eva", "eva/backend/ledger-service"),
 		service("eva", "eva/frontend/eva-web"),
 		url2("dev-001", "https://dev-001.example.internal"),
@@ -99,8 +104,17 @@ func run() error {
 			Branch: "feat/promo-banner", Purpose: "auto-claim dari pipeline", Source: "ci"}),
 		deploy("budi", "dev-003", "feat/promo-banner", "minerva/backend/cart-svc", "failed"),
 		deploy("budi", "dev-003", "feat/promo-banner", "minerva/backend/cart-svc", "success"),
-		claim("dimas", "dev-003", patok.ClaimInput{ServiceID: services["minerva/backend/payment-svc"],
-			Duration: 20 * time.Minute, Branch: "fix/refund-timeout"}),
+		// A BE feature across two services: one claim, one session.
+		claimMany("dimas", "dev-003", patok.ClaimInput{
+			ServiceIDs: []int{services["minerva/backend/payment-svc"], services["minerva/backend/order-svc"]},
+			Duration:   20 * time.Minute, Branch: "fix/refund-timeout", Members: []string{"irfan"}}),
+		deploy("dimas", "dev-003", "fix/refund-timeout", "minerva/backend/payment-svc", "success"),
+		deploy("citra", "dev-003", "main", "minerva/frontend/web-portal", "success"),
+		// dev-002 is free, but payment-svc still runs someone's old feature branch.
+		deploy("andi", "dev-002", "main", "minerva/frontend/web-portal", "success"),
+		deploy("andi", "dev-002", "develop", "minerva/backend/cart-svc", "success"),
+		deploy("hana", "dev-002", "feat/coupon-v1", "minerva/backend/payment-svc", "success"),
+		deploy("fajar", "dev-005", "v2.3.0", "minerva/backend/cart-svc", "success"),
 		claim("lead", "dev-eva-001", patok.ClaimInput{WholeEnv: true, Duration: 8 * time.Hour, Branch: "release/2.14",
 			Purpose: "Regression test sebelum rilis"}),
 		claim("eka", "dev-eva-002", patok.ClaimInput{ServiceID: services["eva/backend/ledger-service"], Indefinite: true,
@@ -111,6 +125,6 @@ func run() error {
 		return err
 	}
 	fmt.Println("devseed: sample claims and deployments created")
-	fmt.Println("devseed: dev-002, dev-004, dev-005 and dev-eva-003..005 are free; dev-003 has two service claims; log in as any username, e.g. andi")
+	fmt.Println("devseed: dev-002, dev-004, dev-005 and dev-eva-003..005 are free; dev-003 has two people on different services (dimas: two at once); dev-002 has a leftover feature branch; log in as any username, e.g. andi")
 	return nil
 }
