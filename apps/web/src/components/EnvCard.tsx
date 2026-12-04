@@ -2,12 +2,12 @@ import { useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'rea
 import { Link } from 'react-router-dom'
 import { useExtend, useRelease } from '../api/queries'
 import type { Environment, User } from '../api/types'
-import { ago, clock, formatDuration, remaining } from '../lib/time'
+import { ago, clock, formatDuration, formatShort, remaining } from '../lib/time'
 import { Avatar } from './Avatar'
 import { Topo, Watermark } from './CardOrnaments'
 import { useChanged } from '../lib/motion'
-import { BranchIcon, ClockIcon, ExternalIcon, LockIcon, PlusIcon, RocketIcon, UnlockIcon, UsersIcon } from './icons'
-import { envStatus, isMember, isMine, STATUS } from './status'
+import { BranchIcon, ClockIcon, ExternalIcon, LockIcon, PlusIcon, RocketIcon, ServerIcon, UnlockIcon, UsersIcon } from './icons'
+import { canDeploy, envStatus, holds, isExpiring, serviceClaims, STATUS, wholeClaim } from './status'
 import { useToast } from './Toast'
 import { StatusLabel } from './StatusLabel'
 import { Truncate } from './Truncate'
@@ -16,7 +16,7 @@ interface Props {
   env: Environment
   me: User
   now: number
-  onClaim: (name: string) => void
+  onClaim: (env: Environment) => void
 }
 
 /** One line of the card: a muted icon and a value that is cut with an ellipsis when long. */
@@ -33,16 +33,19 @@ export function EnvCard({ env, me, now, onClaim }: Props) {
   const status = envStatus(env, me, now)
   const extend = useExtend()
   const release = useRelease()
-  const mine = isMine(env, me)
-  const canManage = mine || me.isAdmin
+  const claim = wholeClaim(env)
+  const services = serviceClaims(env)
+  const mine = !!claim && holds(claim, me)
+  const canManage = !!claim && (mine || me.isAdmin)
   const error = extend.error ?? release.error
-  const claim = env.claim
   const indefinite = !!claim && claim.expiresAt === null
-  const label = status === 'mine' && !mine && isMember(env, me) ? 'Timmu' : undefined
+  const label =
+    status === 'mine' && claim && !mine ? 'Timmu' : status === 'mine' && !claim ? 'Service-mu' : undefined
   const deploy = env.lastDeployment
   const toast = useToast()
-  // Flash once when the holder changes (claimed, released, or a teammate's change arriving by refetch).
-  const flash = useChanged(`${claim?.id ?? 'free'}:${env.active}`)
+  // Flash once when the holders change (claimed, released, or a teammate's change arriving by refetch).
+  const flash = useChanged(`${env.claims.map((c) => c.id).join(',') || 'free'}:${env.active}`)
+  const scopeName = claim ? claim.service ? `${env.name} (${claim.service.name})` : env.name : env.name
 
   // The ticket divider's holes and the watermark line up with the dashed rule, wherever the
   // content above it ends; measure it and hand the offset to CSS.
@@ -93,7 +96,7 @@ export function EnvCard({ env, me, now, onClaim }: Props) {
           <StatusLabel status={status} label={label} />
         </header>
 
-        <div key={claim?.id ?? 'free'} className="swap-in mt-4 flex min-h-[7.5rem] flex-col gap-2.5">
+        <div key={env.claims.map((c) => c.id).join(',') || 'free'} className="swap-in mt-4 flex min-h-[7.5rem] flex-col gap-2.5">
           {claim ? (
             <>
               <div className="flex min-w-0 items-center gap-2.5">
@@ -101,6 +104,11 @@ export function EnvCard({ env, me, now, onClaim }: Props) {
                 <Truncate text={`@${claim.username}`} className="text-sm font-medium" />
                 {claim.source === 'ci' && <span className="shrink-0 text-xs text-base-content/50">via CI</span>}
               </div>
+              {claim.service && (
+                <Row icon={<ServerIcon width={15} height={15} />}>
+                  <Truncate text={`${claim.service.name} · seluruh env`} className="text-base-content/80" />
+                </Row>
+              )}
               <Row icon={<BranchIcon width={15} height={15} />}>
                 <Truncate text={claim.branch || '—'} className="font-mono text-[13px] text-base-content/80" />
               </Row>
@@ -129,6 +137,34 @@ export function EnvCard({ env, me, now, onClaim }: Props) {
               )}
               {claim.purpose && (
                 <Truncate text={claim.purpose} lines={2} className="mt-0.5 text-sm text-base-content/70" as="p" />
+              )}
+            </>
+          ) : services.length > 0 ? (
+            <>
+              <p className="text-xs font-medium text-base-content/55">
+                {services.length} service dipakai · service lain masih bisa di-claim
+              </p>
+              <ul className="space-y-2">
+                {services.slice(0, 3).map((c) => (
+                  <li key={c.id} className="flex min-w-0 items-center gap-2.5 text-sm">
+                    <Avatar username={c.username} size="sm" ring={canDeploy(c, me) ? 'bg-primary' : undefined} />
+                    <div className="min-w-0 flex-1">
+                      <Truncate text={c.service?.name ?? '—'} className="font-medium" />
+                      <Truncate text={`@${c.username}${c.branch ? ` · ${c.branch}` : ''}`} className="text-xs text-base-content/55" />
+                    </div>
+                    <span
+                      className={`tabular shrink-0 text-xs ${isExpiring(c, now) ? 'font-medium text-warning' : 'text-base-content/55'}`}
+                      title={c.expiresAt ? `s/d ${clock(c.expiresAt)}` : 'tanpa batas waktu'}
+                    >
+                      {c.expiresAt ? formatShort(remaining(c.expiresAt, now)) : '∞'}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              {services.length > 3 && (
+                <Link to={`/env/${env.name}`} className="text-xs text-primary hover:underline">
+                  +{services.length - 3} service lainnya
+                </Link>
               )}
             </>
           ) : (
@@ -167,9 +203,12 @@ export function EnvCard({ env, me, now, onClaim }: Props) {
 
         <div className="mt-4 flex items-center gap-2">
           {!claim && env.active && (
-            <button className="btn btn-primary h-11 flex-1 text-[15px]" onClick={() => onClaim(env.name)}>
+            <button
+              className={`btn h-11 flex-1 text-[15px] ${services.length ? 'border-base-300 bg-base-100 hover:border-base-content/30 hover:bg-base-200' : 'btn-primary'}`}
+              onClick={() => onClaim(env)}
+            >
               <LockIcon width={17} height={17} className="btn-nudge" />
-              Claim
+              {services.length ? 'Claim service' : 'Claim'}
             </button>
           )}
           {claim && canManage && (
@@ -180,8 +219,8 @@ export function EnvCard({ env, me, now, onClaim }: Props) {
                   disabled={extend.isPending}
                   onClick={() =>
                     extend.mutate(
-                      { name: env.name, durationMinutes: 60 },
-                      { onSuccess: (c) => toast(`${env.name} diperpanjang sampai ${clock(c.expiresAt!)}`) },
+                      { id: claim.id, durationMinutes: 60 },
+                      { onSuccess: (c) => toast(`${scopeName} diperpanjang sampai ${clock(c.expiresAt!)}`) },
                     )
                   }
                 >
@@ -198,10 +237,10 @@ export function EnvCard({ env, me, now, onClaim }: Props) {
                 disabled={release.isPending}
                 onClick={() => {
                   const msg = mine
-                    ? `Lepas ${env.name}?`
-                    : `Lepas paksa ${env.name} milik @${claim.username}? Tindakan ini tercatat di audit log.`
+                    ? `Lepas ${scopeName}?`
+                    : `Lepas paksa ${scopeName} milik @${claim.username}? Tindakan ini tercatat di audit log.`
                   if (confirm(msg))
-                    release.mutate({ name: env.name }, { onSuccess: () => toast(`${env.name} dilepas, sekarang kosong`) })
+                    release.mutate({ id: claim.id }, { onSuccess: () => toast(`${scopeName} dilepas, sekarang kosong`) })
                 }}
               >
                 {release.isPending && <span className="loading loading-spinner loading-xs" />}

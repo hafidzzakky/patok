@@ -18,18 +18,37 @@ type Group struct {
 	TeamsWebhookURL string `json:"-"`
 }
 
+// ServiceRef is the service a claim is about: a GitLab project deployed into the env.
+type ServiceRef struct {
+	ID      int    `json:"id"`
+	Name    string `json:"name"`
+	Project string `json:"project"`
+}
+
+// AppService is a service (GitLab project) registered in a group.
+type AppService struct {
+	ID      int    `json:"id"`
+	Group   string `json:"group"`
+	Name    string `json:"name"`
+	Project string `json:"project"`
+	Source  string `json:"source"` // admin | ci
+}
+
 type Claim struct {
-	ID            int64      `json:"id"`
-	Username      string     `json:"username"`
-	Branch        string     `json:"branch"`
-	Purpose       string     `json:"purpose"`
-	Source        string     `json:"source"`
-	Members       []string   `json:"members"` // other usernames allowed to deploy while held
-	StartedAt     time.Time  `json:"startedAt"`
-	ExpiresAt     *time.Time `json:"expiresAt"` // nil = no time limit
-	Indefinite    bool       `json:"indefinite"`
-	ReleasedAt    *time.Time `json:"releasedAt,omitempty"`
-	ReleaseReason *string    `json:"releaseReason,omitempty"`
+	ID            int64       `json:"id"`
+	Env           string      `json:"env"`
+	WholeEnv      bool        `json:"wholeEnv"` // true: locks the whole env; false: only Service
+	Service       *ServiceRef `json:"service"`
+	Username      string      `json:"username"`
+	Branch        string      `json:"branch"`
+	Purpose       string      `json:"purpose"`
+	Source        string      `json:"source"`
+	Members       []string    `json:"members"` // other usernames allowed to deploy while held
+	StartedAt     time.Time   `json:"startedAt"`
+	ExpiresAt     *time.Time  `json:"expiresAt"` // nil = no time limit
+	Indefinite    bool        `json:"indefinite"`
+	ReleasedAt    *time.Time  `json:"releasedAt,omitempty"`
+	ReleaseReason *string     `json:"releaseReason,omitempty"`
 }
 
 type Deployment struct {
@@ -45,15 +64,16 @@ type Deployment struct {
 }
 
 type Environment struct {
-	ID             int         `json:"id"`
-	Name           string      `json:"name"`
-	Group          string      `json:"group"`
-	GroupName      string      `json:"groupName"`
-	Namespace      string      `json:"namespace"`
-	URL            string      `json:"url"`
-	Description    string      `json:"description"`
-	Active         bool        `json:"active"`
-	Claim          *Claim      `json:"claim"`
+	ID          int    `json:"id"`
+	Name        string `json:"name"`
+	Group       string `json:"group"`
+	GroupName   string `json:"groupName"`
+	Namespace   string `json:"namespace"`
+	URL         string `json:"url"`
+	Description string `json:"description"`
+	Active      bool   `json:"active"`
+	// Open claims: at most one whole-env claim, or any number of claims on different services.
+	Claims         []Claim     `json:"claims"`
 	LastDeployment *Deployment `json:"lastDeployment"`
 }
 
@@ -84,6 +104,14 @@ func errForbidden(format string, a ...any) *Error {
 	return &Error{Status: http.StatusForbidden, Code: "forbidden", Message: fmt.Sprintf(format, a...)}
 }
 
+// Scope is "dev-003" for a whole-env claim, or "dev-003 (payment-svc)" for a service claim.
+func (c *Claim) Scope(env string) string {
+	if c.WholeEnv || c.Service == nil {
+		return env
+	}
+	return env + " (" + c.Service.Name + ")"
+}
+
 func errHeld(env string, c *Claim) *Error {
 	who := "@" + c.Username
 	if len(c.Members) > 0 {
@@ -91,7 +119,7 @@ func errHeld(env string, c *Claim) *Error {
 	}
 	return &Error{
 		Status: http.StatusConflict, Code: "env_held", Claim: c,
-		Message: fmt.Sprintf("%s sedang dipakai %s (%s) %s", env, who, orDash(c.Branch), c.Until()),
+		Message: fmt.Sprintf("%s sedang dipakai %s (%s) %s", c.Scope(env), who, orDash(c.Branch), c.Until()),
 	}
 }
 

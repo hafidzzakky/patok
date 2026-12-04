@@ -34,7 +34,8 @@ function App() {
         <span className="loading loading-ring loading-lg text-primary" />
       </div>
     )
-  if (me.error instanceof ApiError && me.error.status === 401) return <Login />
+  if (me.error instanceof ApiError && me.error.status === 401)
+    return <Login next={window.location.pathname + window.location.search} />
   if (me.error)
     return (
       <div className="grid min-h-screen place-items-center p-4">

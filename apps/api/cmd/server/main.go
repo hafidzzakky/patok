@@ -9,9 +9,12 @@ import (
 	"time"
 	_ "time/tzdata" // lets TZ=Asia/Jakarta work in a minimal container image
 
+	"golang.org/x/oauth2"
+
 	"github.com/hafidzzakky/patok/apps/api/internal/auth"
 	"github.com/hafidzzakky/patok/apps/api/internal/config"
 	"github.com/hafidzzakky/patok/apps/api/internal/db"
+	"github.com/hafidzzakky/patok/apps/api/internal/gitlab"
 	"github.com/hafidzzakky/patok/apps/api/internal/httpapi"
 	"github.com/hafidzzakky/patok/apps/api/internal/notify"
 	"github.com/hafidzzakky/patok/apps/api/internal/patok"
@@ -52,7 +55,22 @@ func run() error {
 	}, notify.NewTeams(cfg.PublicURL), cfg.TeamsWebhookURL)
 	go svc.RunSweeper(ctx, time.Minute)
 
-	app := httpapi.New(svc, auth.New(cfg), cfg.WebDir)
+	authn := auth.New(cfg)
+	gl, err := gitlab.New(cfg.GitLabURL, authn.OAuthConfig(), pool, cfg.SessionSecret)
+	if err != nil {
+		return err
+	}
+	// Remember who signed in (name, GitLab avatar) and keep their token for user/branch search.
+	authn.OnLogin = func(ctx context.Context, u auth.User, tok *oauth2.Token) error {
+		if err := gitlab.RememberUsers(ctx, pool, gitlab.User{Username: u.Username, Name: u.Name, AvatarURL: u.AvatarURL}); err != nil {
+			return err
+		}
+		if tok == nil {
+			return nil
+		}
+		return gl.SaveToken(ctx, u.Username, tok)
+	}
+	app := httpapi.New(svc, authn, gl, pool, cfg.WebDir)
 	go func() {
 		<-ctx.Done()
 		_ = app.ShutdownWithTimeout(10 * time.Second)

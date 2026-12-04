@@ -9,9 +9,11 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/hafidzzakky/patok/apps/api/internal/db"
+	"github.com/hafidzzakky/patok/apps/api/internal/gitlab"
 	"github.com/hafidzzakky/patok/apps/api/internal/patok"
 )
 
@@ -58,7 +60,7 @@ func run() error {
 	deploy := func(user, env, ref, project, status string) error {
 		_, err := svc.RecordDeployment(ctx, patok.DeploymentInput{
 			Env: env, User: user, Ref: ref, SHA: fmt.Sprintf("%x", time.Now().UnixNano())[:12],
-			Project: project, PipelineURL: "", Status: status,
+			Project: project, Status: status,
 		})
 		return err
 	}
@@ -66,25 +68,49 @@ func run() error {
 		_, err := svc.UpdateEnvironment(ctx, "devseed", env, patok.EnvironmentInput{URL: &u})
 		return err
 	}
+	services := map[string]int{}
+	service := func(group, project string) error {
+		sv, err := svc.CreateService(ctx, "devseed", patok.ServiceInput{Group: group, Project: project})
+		if err == nil {
+			services[project] = sv.ID
+		}
+		return err
+	}
+	people := []gitlab.User{}
+	for _, u := range []string{"andi", "budi", "citra", "dimas", "eka", "fajar", "gita", "lead", "hana", "irfan"} {
+		people = append(people, gitlab.User{Username: u, Name: strings.ToUpper(u[:1]) + u[1:]})
+	}
 
 	steps := []error{
+		gitlab.RememberUsers(ctx, pool, people...),
+		service("minerva", "minerva/backend/payment-svc"),
+		service("minerva", "minerva/backend/cart-svc"),
+		service("minerva", "minerva/frontend/web-portal"),
+		service("eva", "eva/backend/ledger-service"),
+		service("eva", "eva/frontend/eva-web"),
 		url2("dev-001", "https://dev-001.example.internal"),
 		url2("dev-002", "https://dev-002.example.internal"),
-		claim("citra", "dev-001", patok.ClaimInput{Duration: 2 * time.Hour, Branch: "feat/onboarding-v2", Purpose: "UAT dengan PM"}),
-		deploy("citra", "dev-001", "feat/onboarding-v2", "minerva/web-portal", "success"),
-		claim("dimas", "dev-004", patok.ClaimInput{Duration: 20 * time.Minute, Branch: "fix/login-timeout"}),
-		claim("budi", "dev-005", patok.ClaimInput{Branch: "feat/promo-banner", Purpose: "auto-claim dari pipeline", Source: "ci"}),
-		deploy("budi", "dev-005", "feat/promo-banner", "minerva/promo-svc", "failed"),
-		deploy("budi", "dev-005", "feat/promo-banner", "minerva/promo-svc", "success"),
-		claim("lead", "dev-eva-001", patok.ClaimInput{Duration: 8 * time.Hour, Branch: "release/2.14", Purpose: "Regression test sebelum rilis"}),
-		claim("eka", "dev-eva-002", patok.ClaimInput{Indefinite: true, Branch: "feat/eva-ledger",
-			Purpose: "Sprint integrasi ledger EVA", Members: []string{"fajar", "gita"}}),
-		deploy("gita", "dev-eva-002", "feat/eva-ledger", "eva/ledger-service", "success"),
+		// FE locks a whole env.
+		claim("citra", "dev-001", patok.ClaimInput{WholeEnv: true, ServiceID: services["minerva/frontend/web-portal"],
+			Duration: 2 * time.Hour, Branch: "feat/onboarding-v2", Purpose: "UAT dengan PM"}),
+		deploy("citra", "dev-001", "feat/onboarding-v2", "minerva/frontend/web-portal", "success"),
+		// Two BE devs share dev-003, each on their own service.
+		claim("budi", "dev-003", patok.ClaimInput{ServiceID: services["minerva/backend/cart-svc"],
+			Branch: "feat/promo-banner", Purpose: "auto-claim dari pipeline", Source: "ci"}),
+		deploy("budi", "dev-003", "feat/promo-banner", "minerva/backend/cart-svc", "failed"),
+		deploy("budi", "dev-003", "feat/promo-banner", "minerva/backend/cart-svc", "success"),
+		claim("dimas", "dev-003", patok.ClaimInput{ServiceID: services["minerva/backend/payment-svc"],
+			Duration: 20 * time.Minute, Branch: "fix/refund-timeout"}),
+		claim("lead", "dev-eva-001", patok.ClaimInput{WholeEnv: true, Duration: 8 * time.Hour, Branch: "release/2.14",
+			Purpose: "Regression test sebelum rilis"}),
+		claim("eka", "dev-eva-002", patok.ClaimInput{ServiceID: services["eva/backend/ledger-service"], Indefinite: true,
+			Branch: "feat/eva-ledger", Purpose: "Sprint integrasi ledger EVA", Members: []string{"fajar", "gita"}}),
+		deploy("gita", "dev-eva-002", "feat/eva-ledger", "eva/backend/ledger-service", "success"),
 	}
 	if err := errors.Join(steps...); err != nil {
 		return err
 	}
 	fmt.Println("devseed: sample claims and deployments created")
-	fmt.Println("devseed: free envs: dev-002, dev-003, dev-eva-003..005; log in as any username, e.g. andi")
+	fmt.Println("devseed: dev-002, dev-004, dev-005 and dev-eva-003..005 are free; dev-003 has two service claims; log in as any username, e.g. andi")
 	return nil
 }

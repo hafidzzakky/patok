@@ -10,6 +10,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"html/template"
+	"log/slog"
 	"net/http"
 	"regexp"
 	"strings"
@@ -25,6 +27,7 @@ import (
 const (
 	sessionCookie = "patok_session"
 	stateCookie   = "patok_oauth_state"
+	nextCookie    = "patok_next"
 	sessionTTL    = 7 * 24 * time.Hour
 	userKey       = "user"
 )
@@ -41,6 +44,9 @@ type Auth struct {
 	oauth  *oauth2.Config
 	secret []byte
 	secure bool
+	// OnLogin runs after a successful sign-in, e.g. to remember the profile and store the
+	// GitLab token (nil in dev mode). A failure is logged but does not block the sign-in.
+	OnLogin func(ctx context.Context, u User, tok *oauth2.Token) error
 }
 
 func New(cfg *config.Config) *Auth {
@@ -50,7 +56,8 @@ func New(cfg *config.Config) *Auth {
 			ClientID:     cfg.GitLabClientID,
 			ClientSecret: cfg.GitLabClientSecret,
 			RedirectURL:  cfg.PublicURL + "/auth/callback",
-			Scopes:       []string{"read_user"},
+			// read_api lets Patok search users and branches as the signed-in user.
+			Scopes: []string{"read_user", "read_api"},
 			Endpoint: oauth2.Endpoint{
 				AuthURL:  cfg.GitLabURL + "/oauth/authorize",
 				TokenURL: cfg.GitLabURL + "/oauth/token",
@@ -59,6 +66,9 @@ func New(cfg *config.Config) *Auth {
 	}
 	return a
 }
+
+// OAuthConfig is the GitLab OAuth configuration (nil in dev mode), shared with the GitLab client.
+func (a *Auth) OAuthConfig() *oauth2.Config { return a.oauth }
 
 func (a *Auth) IsAdmin(username string) bool { return a.cfg.AdminUsers[strings.ToLower(username)] }
 
@@ -71,17 +81,34 @@ func (a *Auth) Routes(app *fiber.App) {
 
 var devUserRe = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
 
+// safeNext keeps a post-login destination only if it is a path on this site ("/env/dev-002"),
+// never another host ("//evil.example", "https://...").
+func safeNext(p string) string {
+	if strings.HasPrefix(p, "/") && !strings.HasPrefix(p, "//") && !strings.HasPrefix(p, "/\\") && !strings.HasPrefix(p, "/auth/") {
+		return p
+	}
+	return "/"
+}
+
 func (a *Auth) login(c *fiber.Ctx) error {
+	next := safeNext(c.Query("next"))
 	if a.cfg.AuthMode == "dev" {
 		u := c.Query("user")
 		if !devUserRe.MatchString(u) {
-			return c.Status(http.StatusBadRequest).SendString("dev login: pass ?user=<gitlab-username>")
+			return renderPage(c, http.StatusBadRequest, page{
+				Title: "Username tidak valid", Message: "Mode dev: masuk dengan username GitLab, mis. andi.",
+				Action: "/", ActionLabel: "Kembali ke halaman masuk"})
 		}
 		if err := a.setSession(c, User{Username: u, Name: u}); err != nil {
 			return err
 		}
-		return c.Redirect("/")
+		if a.OnLogin != nil {
+			_ = a.OnLogin(c.Context(), User{Username: u, Name: u}, nil)
+		}
+		return c.Redirect(next)
 	}
+	c.Cookie(&fiber.Cookie{Name: nextCookie, Value: next, Path: "/auth", HTTPOnly: true, Secure: a.secure,
+		SameSite: "Lax", Expires: time.Now().Add(10 * time.Minute)})
 	state, err := randomString()
 	if err != nil {
 		return err
@@ -95,27 +122,57 @@ func (a *Auth) callback(c *fiber.Ctx) error {
 	if a.cfg.AuthMode != "gitlab" {
 		return fiber.ErrNotFound
 	}
+	if e := c.Query("error"); e != "" {
+		title, msg := "Login dibatalkan", "Kamu membatalkan izin di GitLab, jadi Patok belum bisa tahu siapa kamu."
+		if e != "access_denied" {
+			title, msg = "GitLab menolak login", "GitLab mengembalikan error saat login."
+		}
+		return renderPage(c, http.StatusBadRequest, page{Title: title, Message: msg,
+			Hint: template.HTML("Detail dari GitLab: <code>" + template.HTMLEscapeString(e+" "+c.Query("error_description")) + "</code>")})
+	}
 	want := c.Cookies(stateCookie)
 	got := c.Query("state")
 	if want == "" || subtle.ConstantTimeCompare([]byte(want), []byte(got)) != 1 {
-		return c.Status(http.StatusBadRequest).SendString("invalid oauth state, coba login lagi")
+		return renderPage(c, http.StatusBadRequest, page{
+			Title:   "Sesi login kedaluwarsa",
+			Message: "Halaman login dibuka terlalu lama, atau dibuka di tab lain. Coba masuk sekali lagi.",
+		})
 	}
 	c.ClearCookie(stateCookie)
+	next := safeNext(c.Cookies(nextCookie))
+	c.ClearCookie(nextCookie)
 
 	ctx, cancel := context.WithTimeout(c.Context(), 15*time.Second)
 	defer cancel()
 	tok, err := a.oauth.Exchange(ctx, c.Query("code"))
 	if err != nil {
-		return c.Status(http.StatusBadGateway).SendString("gitlab token exchange failed")
+		slog.Warn("gitlab token exchange failed", "err", err)
+		return renderPage(c, http.StatusBadGateway, page{
+			Title:   "Tidak bisa menyelesaikan login",
+			Message: "GitLab menolak permintaan token dari Patok.",
+			Hint: template.HTML("Untuk admin: cek <b>Client ID/Secret</b> aplikasi OAuth di GitLab, dan pastikan Redirect URI-nya persis <code>" +
+				template.HTMLEscapeString(a.oauth.RedirectURL) + "</code>."),
+		})
 	}
 	gu, err := a.fetchGitLabUser(ctx, tok)
 	if err != nil {
-		return c.Status(http.StatusBadGateway).SendString("gitlab user lookup failed")
+		slog.Warn("gitlab user lookup failed", "err", err)
+		return renderPage(c, http.StatusBadGateway, page{
+			Title:   "Profil GitLab tidak bisa dibaca",
+			Message: "Login berhasil, tapi Patok tidak bisa membaca profil GitLab-mu, atau akunnya tidak aktif.",
+			Hint:    template.HTML("Untuk admin: aplikasi OAuth di GitLab perlu scope <b>read_user</b> dan <b>read_api</b>."),
+		})
 	}
-	if err := a.setSession(c, User{Username: gu.Username, Name: gu.Name, AvatarURL: gu.AvatarURL}); err != nil {
+	u := User{Username: gu.Username, Name: gu.Name, AvatarURL: gu.AvatarURL}
+	if err := a.setSession(c, u); err != nil {
 		return err
 	}
-	return c.Redirect("/")
+	if a.OnLogin != nil {
+		if err := a.OnLogin(ctx, u, tok); err != nil {
+			slog.Warn("after-login hook failed", "user", u.Username, "err", err)
+		}
+	}
+	return c.Redirect(next)
 }
 
 func (a *Auth) fetchGitLabUser(ctx context.Context, tok *oauth2.Token) (*User, error) {

@@ -10,7 +10,8 @@ const POINTS: { icon: ReactNode; title: string; text: string }[] = [
   { icon: <RocketIcon width={16} height={16} />, title: 'Tidak saling timpa', text: 'Pipeline GitLab menolak deploy ke env milik orang lain.' },
 ]
 
-export function Login() {
+export function Login({ next = '/' }: { next?: string }) {
+  const target = next.match(/^\/env\/([^/?#]+)/)?.[1]
   const mode = useAuthMode()
   const [user, setUser] = useState('')
 
@@ -61,11 +62,19 @@ export function Login() {
               <span className="text-lg font-semibold tracking-tight">Patok</span>
             </div>
 
-            <h1 id="login-h" className="mt-7 text-[28px] leading-tight font-semibold tracking-tight">
-              Patok env-mu
-              <br />
-              <span className="text-base-content/45">sebelum deploy.</span>
-            </h1>
+            {target ? (
+              <h1 id="login-h" className="mt-7 text-[28px] leading-tight font-semibold tracking-tight">
+                Masuk untuk membuka
+                <br />
+                <span className="font-mono text-[26px] text-primary">{decodeURIComponent(target)}</span>
+              </h1>
+            ) : (
+              <h1 id="login-h" className="mt-7 text-[28px] leading-tight font-semibold tracking-tight">
+                Patok env-mu
+                <br />
+                <span className="text-base-content/45">sebelum deploy.</span>
+              </h1>
+            )}
 
             <ul className="mt-6 space-y-3.5">
               {POINTS.map((p, i) => (
@@ -90,7 +99,7 @@ export function Login() {
                 className="space-y-4"
                 onSubmit={(e) => {
                   e.preventDefault()
-                  window.location.href = loginUrl('dev', user)
+                  window.location.href = loginUrl('dev', user, next)
                 }}
               >
                 <div className="space-y-1.5">
@@ -107,7 +116,7 @@ export function Login() {
               </form>
             ) : (
               <>
-                <a className="btn btn-primary h-12 w-full text-base" href={loginUrl('gitlab')}>
+                <a className="btn btn-primary h-12 w-full text-base" href={loginUrl('gitlab', undefined, next)}>
                   <GitLabIcon width={20} height={20} className="btn-nudge" />
                   Masuk dengan GitLab
                 </a>

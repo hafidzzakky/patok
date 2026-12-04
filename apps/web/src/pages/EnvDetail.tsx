@@ -1,4 +1,4 @@
-import { useMemo, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react'
+import { useMemo, useState, type CSSProperties, type ReactNode } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useEnvironment, useExtend, useHistory, useRelease, useUpdateMembers } from '../api/queries'
 import type { Claim, Deployment, Environment, History, Me } from '../api/types'
@@ -18,22 +18,23 @@ import {
   RocketIcon,
   UnlockIcon,
   UsersIcon,
-  XIcon,
+  ServerIcon,
 } from '../components/icons'
 import { Segmented } from '../components/Segmented'
-import { envStatus, isMember, isMine, STATUS } from '../components/status'
+import { canDeploy, envStatus, holds, isExpiring, serviceClaims, STATUS, wholeClaim } from '../components/status'
+import { PeoplePicker } from '../components/Pickers'
 import { StatusLabel } from '../components/StatusLabel'
 import { useToast } from '../components/Toast'
 import { Truncate } from '../components/Truncate'
 import { useChanged, useCountTo } from '../lib/motion'
-import { ago, clock, dayLabel, formatDuration, parseUsernames, remaining, useNow } from '../lib/time'
+import { ago, clock, dayLabel, formatDuration, remaining, useNow } from '../lib/time'
 
 export function EnvDetail({ me }: { me: Me }) {
   const { name = '' } = useParams()
   const now = useNow()
   const env = useEnvironment(name)
   const history = useHistory(name)
-  const [claiming, setClaiming] = useState<string | null>(null)
+  const [claiming, setClaiming] = useState<Environment | null>(null)
 
   if (env.isPending)
     return (
@@ -59,7 +60,7 @@ export function EnvDetail({ me }: { me: Me }) {
         <ArrowLeftIcon width={16} height={16} /> {e.groupName}
       </Link>
 
-      <Hero env={e} me={me} now={now} onClaim={() => setClaiming(e.name)} />
+      <Hero env={e} me={me} now={now} onClaim={() => setClaiming(e)} />
 
       <Stats history={history.data} now={now} />
 
@@ -71,7 +72,7 @@ export function EnvDetail({ me }: { me: Me }) {
         </aside>
       </div>
 
-      <ClaimDialog envName={claiming} policy={me.policy} onClose={() => setClaiming(null)} />
+      <ClaimDialog env={claiming} me={me.user} policy={me.policy} onClose={() => setClaiming(null)} />
     </div>
   )
 }
@@ -80,12 +81,13 @@ export function EnvDetail({ me }: { me: Me }) {
 
 function Hero({ env, me, now, onClaim }: { env: Environment; me: Me; now: number; onClaim: () => void }) {
   const status = envStatus(env, me.user, now)
-  const claim = env.claim
-  const mine = isMine(env, me.user)
-  const canManage = mine || me.user.isAdmin
+  const claim = wholeClaim(env)
+  const services = serviceClaims(env)
+  const mine = !!claim && holds(claim, me.user)
+  const canManage = !!claim && (mine || me.user.isAdmin)
   const indefinite = !!claim && claim.expiresAt === null
-  const label = status === 'mine' && !mine && isMember(env, me.user) ? 'Timmu' : undefined
-  const flash = useChanged(`${claim?.id ?? 'free'}:${env.active}`)
+  const label = status === 'mine' && claim && !mine ? 'Timmu' : status === 'mine' && !claim ? 'Service-mu' : undefined
+  const flash = useChanged(`${env.claims.map((c) => c.id).join(',') || 'free'}:${env.active}`)
 
   const left = claim ? remaining(claim.expiresAt, now) : 0
   const total =
@@ -118,8 +120,19 @@ function Hero({ env, me, now, onClaim }: { env: Environment; me: Me; now: number
             )}
           </p>
 
-          <div key={claim?.id ?? 'free'} className="swap-in mt-6">
-            {claim ? (
+          <div key={env.claims.map((c) => c.id).join(',') || 'free'} className="swap-in mt-6">
+            {services.length > 0 ? (
+              <div>
+                <p className="text-sm text-base-content/60">
+                  {services.length} service sedang dipakai. Service lain di env ini masih bisa di-claim.
+                </p>
+                <ul className="mt-3 divide-y divide-base-content/8 rounded-box border border-base-content/8 bg-base-100/70">
+                  {services.map((c) => (
+                    <ServiceClaimRow key={c.id} claim={c} me={me} now={now} />
+                  ))}
+                </ul>
+              </div>
+            ) : claim ? (
               <div className="space-y-3">
                 <div className="flex min-w-0 items-center gap-3">
                   <Avatar username={claim.username} ring={STATUS[status].dot} />
@@ -135,6 +148,12 @@ function Hero({ env, me, now, onClaim }: { env: Environment; me: Me; now: number
                   <BranchIcon width={15} height={15} className="shrink-0 text-base-content/40" />
                   <Truncate text={claim.branch || '—'} className="font-mono text-[13px] text-base-content/80" />
                 </div>
+                {claim.service && (
+                  <div className="flex min-w-0 items-center gap-2.5 text-sm">
+                    <ServerIcon width={15} height={15} className="shrink-0 text-base-content/40" />
+                    <Truncate text={`${claim.service.name} · ${claim.service.project}`} className="text-base-content/80" />
+                  </div>
+                )}
                 {claim.purpose && <Truncate text={claim.purpose} lines={2} as="p" className="max-w-prose text-base-content/75" />}
                 {claim.members.length > 0 && (
                   <div className="flex items-center gap-2 pt-1">
@@ -162,7 +181,9 @@ function Hero({ env, me, now, onClaim }: { env: Environment; me: Me; now: number
                 <div>
                   <p className="font-medium">{env.active ? 'Kosong, siap dipakai' : 'Dinonaktifkan admin'}</p>
                   <p className="text-sm text-base-content/55">
-                    {env.active ? 'Claim dulu sebelum deploy, atau deploy langsung (otomatis di-claim).' : 'Tidak bisa di-claim.'}
+                    {env.active
+                      ? 'Claim seluruh env atau satu service, atau deploy langsung (service-nya otomatis di-claim).'
+                      : 'Tidak bisa di-claim.'}
                   </p>
                 </div>
               </div>
@@ -193,26 +214,100 @@ function Hero({ env, me, now, onClaim }: { env: Environment; me: Me; now: number
               )}
             </div>
           )}
-          <HeroActions env={env} canManage={canManage} mine={mine} onClaim={onClaim} />
+          {services.length > 0 && (
+            <div>
+              <p className="text-[13px] text-base-content/55">Service dipakai</p>
+              <p className="tabular mt-1 text-3xl font-semibold tracking-tight">{services.length}</p>
+              <p className="mt-1 text-sm text-base-content/55">
+                {services.filter((c) => canDeploy(c, me.user)).length > 0
+                  ? `${services.filter((c) => canDeploy(c, me.user)).length} di antaranya milikmu atau timmu`
+                  : 'Belum ada yang milikmu'}
+              </p>
+            </div>
+          )}
+          <HeroActions env={env} canManage={canManage} mine={mine} onClaim={onClaim} me={me.user} />
         </div>
       </div>
     </section>
   )
 }
 
-function HeroActions({ env, canManage, mine, onClaim }: { env: Environment; canManage: boolean; mine: boolean; onClaim: () => void }) {
+/** One service claim in the hero: who, which service, branch, time left, and actions for its holder or an admin. */
+function ServiceClaimRow({ claim: c, me, now }: { claim: Claim; me: Me; now: number }) {
   const extend = useExtend()
   const release = useRelease()
   const toast = useToast()
-  const claim = env.claim
+  const mine = holds(c, me.user)
+  const manage = mine || me.user.isAdmin
+  const scope = `${c.env} (${c.service?.name})`
   const error = extend.error ?? release.error
+  return (
+    <li className="px-3.5 py-3">
+      <div className="flex min-w-0 items-center gap-3">
+        <Avatar username={c.username} ring={canDeploy(c, me.user) ? 'bg-primary' : 'bg-info'} />
+        <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 items-baseline gap-2">
+            <Truncate text={c.service?.name ?? '—'} className="font-medium" />
+            <Truncate text={`@${c.username}`} className="text-sm text-base-content/60" />
+          </div>
+          <div className="flex min-w-0 items-center gap-1.5 text-xs text-base-content/55">
+            <BranchIcon width={12} height={12} className="shrink-0" />
+            <Truncate text={c.branch || '—'} className="font-mono" />
+            {c.members.length > 0 && <span className="shrink-0">· +{c.members.length} tim</span>}
+          </div>
+        </div>
+        <span
+          className={`tabular shrink-0 text-sm ${isExpiring(c, now) ? 'font-medium text-warning' : 'text-base-content/65'}`}
+          title={c.expiresAt ? `Dilepas otomatis pukul ${clock(c.expiresAt)}` : 'Tanpa batas waktu'}
+        >
+          {c.expiresAt ? formatDuration(remaining(c.expiresAt, now)) : '∞ tanpa batas'}
+        </span>
+      </div>
+      {manage && (
+        <div className="mt-2.5 flex gap-2 pl-[3.25rem]">
+          {c.expiresAt !== null && (
+            <button
+              className="btn btn-sm h-8 border-base-300 bg-base-100 font-medium hover:border-base-content/30 hover:bg-base-200"
+              disabled={extend.isPending}
+              onClick={() =>
+                extend.mutate({ id: c.id, durationMinutes: 60 }, { onSuccess: (r) => toast(`${scope} diperpanjang sampai ${clock(r.expiresAt!)}`) })
+              }
+            >
+              <PlusIcon width={14} height={14} /> 1 jam
+            </button>
+          )}
+          <button
+            className="btn btn-sm h-8 border-error/25 bg-base-100 text-error hover:border-error/50"
+            disabled={release.isPending}
+            onClick={() => {
+              if (confirm(mine ? `Lepas ${scope}?` : `Lepas paksa ${scope} milik @${c.username}?`))
+                release.mutate({ id: c.id }, { onSuccess: () => toast(`${scope} dilepas`) })
+            }}
+          >
+            {mine ? 'Lepas' : 'Lepas paksa'}
+          </button>
+        </div>
+      )}
+      {error && <p className="mt-2 pl-[3.25rem] text-sm text-error">{error.message}</p>}
+    </li>
+  )
+}
+
+function HeroActions({ env, canManage, mine, onClaim, me }: { env: Environment; canManage: boolean; mine: boolean; onClaim: () => void; me: Me['user'] }) {
+  const extend = useExtend()
+  const release = useRelease()
+  const toast = useToast()
+  const claim = wholeClaim(env)
+  const partial = !claim && env.claims.length > 0
+  const error = extend.error ?? release.error
+  const scopeName = claim?.service ? `${env.name} (${claim.service.name})` : env.name
 
   return (
     <div className="space-y-2">
       {!claim && env.active && (
         <button className="btn btn-primary h-12 w-full text-base" onClick={onClaim}>
           <LockIcon width={18} height={18} className="btn-nudge" />
-          Claim {env.name.length <= 16 ? env.name : 'env ini'}
+          {partial ? 'Claim service lain' : `Claim ${env.name.length <= 16 ? env.name : 'env ini'}`}
         </button>
       )}
       {claim && canManage && (
@@ -223,8 +318,8 @@ function HeroActions({ env, canManage, mine, onClaim }: { env: Environment; canM
               disabled={extend.isPending}
               onClick={() =>
                 extend.mutate(
-                  { name: env.name, durationMinutes: 60 },
-                  { onSuccess: (c) => toast(`${env.name} diperpanjang sampai ${clock(c.expiresAt!)}`) },
+                  { id: claim.id, durationMinutes: 60 },
+                  { onSuccess: (c) => toast(`${scopeName} diperpanjang sampai ${clock(c.expiresAt!)}`) },
                 )
               }
             >
@@ -237,9 +332,9 @@ function HeroActions({ env, canManage, mine, onClaim }: { env: Environment; canM
             disabled={release.isPending}
             onClick={() => {
               const msg = mine
-                ? `Lepas ${env.name}?`
-                : `Lepas paksa ${env.name} milik @${claim.username}? Tindakan ini tercatat di audit log.`
-              if (confirm(msg)) release.mutate({ name: env.name }, { onSuccess: () => toast(`${env.name} dilepas, sekarang kosong`) })
+                ? `Lepas ${scopeName}?`
+                : `Lepas paksa ${scopeName} milik @${claim.username}? Tindakan ini tercatat di audit log.`
+              if (confirm(msg)) release.mutate({ id: claim.id }, { onSuccess: () => toast(`${scopeName} dilepas, sekarang kosong`) })
             }}
           >
             {release.isPending && <span className="loading loading-spinner loading-xs" />}
@@ -247,7 +342,7 @@ function HeroActions({ env, canManage, mine, onClaim }: { env: Environment; canM
           </button>
         </div>
       )}
-      {claim && !canManage && (
+      {claim && !canManage && !canDeploy(claim, me) && (
         <p className="rounded-field bg-base-content/5 px-3 py-2.5 text-sm text-base-content/65">
           Pipeline akan menolak deploy-mu ke env ini sampai @{claim.username} melepasnya.
         </p>
@@ -377,11 +472,12 @@ function claimEvents(c: Claim): Event[] {
       icon: <LockIcon width={16} height={16} />,
       title: (
         <>
-          <b className="font-medium">@{c.username}</b> claim {planned === 'tanpa batas' ? 'tanpa batas waktu' : `selama ${planned}`}
+          <b className="font-medium">@{c.username}</b> claim {c.wholeEnv ? 'seluruh env' : <b className="font-medium">{c.service?.name}</b>}{' '}
+          {planned === 'tanpa batas' ? 'tanpa batas waktu' : `selama ${planned}`}
           {c.source === 'ci' && <span className="text-base-content/50"> · via CI</span>}
         </>
       ),
-      titleText: `@${c.username} claim ${planned}${c.source === 'ci' ? ' via CI' : ''}`,
+      titleText: `@${c.username} claim ${c.wholeEnv ? 'seluruh env' : c.service?.name} ${planned}${c.source === 'ci' ? ' via CI' : ''}`,
       meta: <span className="font-mono">{detail || '—'}</span>,
       metaText: detail,
     },
@@ -582,23 +678,22 @@ function InfoPanel({ env }: { env: Environment }) {
 }
 
 function MembersPanel({ env, me }: { env: Environment; me: Me }) {
-  const claim = env.claim
-  const canEdit = !!claim && (claim.username.toLowerCase() === me.user.username.toLowerCase() || me.user.isAdmin)
+  // The claims whose team the viewer can edit: their own, or every claim for an admin.
+  const editable = env.claims.filter((c) => holds(c, me.user) || me.user.isAdmin)
+  const [pick, setPick] = useState<number | null>(null)
+  const claim = editable.find((c) => c.id === pick) ?? editable[0] ?? wholeClaim(env) ?? env.claims[0]
+  const canEdit = !!claim && editable.some((c) => c.id === claim.id)
   const update = useUpdateMembers()
   const toast = useToast()
-  const [draft, setDraft] = useState('')
   const members = claim?.members ?? []
 
-  function save(next: string[], message: string) {
-    update.mutate({ name: env.name, members: next }, { onSuccess: () => toast(message) })
-  }
-
-  function add(ev: FormEvent) {
-    ev.preventDefault()
-    const added = parseUsernames(draft).filter((u) => !members.some((m) => m.toLowerCase() === u.toLowerCase()))
-    if (added.length === 0) return
-    save([...members, ...added], `@${added.join(', @')} ditambahkan`)
-    setDraft('')
+  function save(next: string[]) {
+    const added = next.filter((u) => !members.includes(u))
+    const removed = members.filter((u) => !next.includes(u))
+    update.mutate(
+      { id: claim!.id, members: next },
+      { onSuccess: () => toast(added.length ? `@${added.join(', @')} ditambahkan` : `@${removed.join(', @')} dihapus dari tim`) },
+    )
   }
 
   return (
@@ -607,56 +702,40 @@ function MembersPanel({ env, me }: { env: Environment; me: Me }) {
         <UsersIcon width={17} height={17} /> Anggota tim
       </h2>
       <p className="mt-1 text-sm text-base-content/55">
-        {claim ? `Selain @${claim.username}, mereka juga boleh deploy ke env ini.` : 'Anggota bisa ditambahkan saat env di-claim.'}
+        {claim
+          ? `Selain @${claim.username}, mereka juga boleh deploy ke ${claim.wholeEnv ? 'env ini' : claim.service?.name}.`
+          : 'Anggota bisa ditambahkan saat env di-claim.'}
       </p>
 
+      {editable.length > 1 && (
+        <select className="select select-sm mt-3 w-full" value={claim?.id} onChange={(e) => setPick(Number(e.target.value))} aria-label="Claim">
+          {editable.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.wholeEnv ? 'Seluruh env' : c.service?.name} · @{c.username}
+            </option>
+          ))}
+        </select>
+      )}
+
       {claim && (
-        <>
-          {members.length > 0 ? (
-            <ul className="mt-4 flex flex-wrap gap-2">
+        <div className="mt-4">
+          {canEdit ? (
+            <PeoplePicker key={claim.id} value={members} onChange={save} exclude={[claim.username]} placeholder="Tambah anggota dari GitLab" />
+          ) : members.length > 0 ? (
+            <ul className="flex flex-wrap gap-2">
               {members.map((m) => (
-                <li
-                  key={m}
-                  className="swap-in flex max-w-full items-center gap-1.5 rounded-full border border-base-content/10 bg-base-100 py-1 pr-1 pl-1"
-                >
+                <li key={m} className="flex max-w-full items-center gap-1.5 rounded-full border border-base-content/10 bg-base-100 py-1 pr-2.5 pl-1">
                   <Avatar username={m} size="sm" />
                   <Truncate text={`@${m}`} className="text-sm" />
-                  {canEdit ? (
-                    <button
-                      className="grid size-6 shrink-0 place-items-center rounded-full text-base-content/45 transition-colors hover:bg-error/10 hover:text-error"
-                      onClick={() => save(members.filter((x) => x !== m), `@${m} dihapus dari tim`)}
-                      disabled={update.isPending}
-                      aria-label={`Hapus @${m}`}
-                    >
-                      <XIcon width={13} height={13} />
-                    </button>
-                  ) : (
-                    <span className="w-1.5" />
-                  )}
                 </li>
               ))}
             </ul>
           ) : (
-            <p className="mt-4 text-sm text-base-content/45">Belum ada anggota.</p>
+            <p className="text-sm text-base-content/45">Belum ada anggota.</p>
           )}
-
-          {canEdit && (
-            <form onSubmit={add} className="mt-4 flex gap-2">
-              <input
-                className="input input-sm h-10 min-w-0 flex-1"
-                value={draft}
-                onChange={(ev) => setDraft(ev.target.value)}
-                placeholder="budi, citra"
-                aria-label="Tambah anggota"
-              />
-              <button className="btn btn-primary h-10" disabled={!draft.trim() || update.isPending}>
-                {update.isPending ? <span className="loading loading-spinner loading-xs" /> : <PlusIcon width={16} height={16} />}
-                Tambah
-              </button>
-            </form>
-          )}
+          {update.isPending && <p className="mt-2 text-xs text-base-content/50">Menyimpan…</p>}
           {update.error && <p className="mt-2 text-sm text-error">{update.error.message}</p>}
-        </>
+        </div>
       )}
     </section>
   )
