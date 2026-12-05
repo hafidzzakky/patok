@@ -3,9 +3,9 @@
 # Include this from any app repo that deploys to the shared dev environments:
 #
 #   include:
-#     - project: 'platform/patok'        # path of this repo in your GitLab
+#     - project: 'platform/ci-templates' # GitLab project holding a copy of this file
 #       ref: main
-#       file: '/ci/patok.yml'
+#       file: '/patok.yml'
 #
 #   deploy:dev:
 #     extends: .patok-deploy

@@ -415,43 +415,95 @@ Aplikasi ini sebelumnya bernama **Env Lock**, dan repo-nya `hafidzzakky/hantam`.
 
 1. **Buat OAuth application** di GitLab (Admin Area → Applications, atau di group): scope `read_user` dan `read_api`, redirect URI `https://<patok-host>/auth/callback`. Centang **Trusted** supaya GitLab melewati halaman persetujuan, sehingga login cukup satu klik. Isi `GITLAB_CLIENT_ID` dan `GITLAB_CLIENT_SECRET` dari aplikasi ini, dengan `AUTH_MODE=gitlab` (default).
 2. **Deploy** image ini ke cluster (lihat `deploy/k8s/patok.yaml`) dengan Postgres yang sudah ada.
-3. **Pasang CI/CD variable di level group** (Minerva & EVA): `PATOK_URL` dan `PATOK_TOKEN` (masked).
-4. **Di setiap repo aplikasi**, include template lalu extend job deploy:
-
-```yaml
-include:
-  - project: 'platform/patok'
-    ref: main
-    file: '/ci/patok.yml'
-
-deploy:dev:
-  extends: .patok-deploy
-  stage: deploy
-  when: manual
-  variables:
-    TARGET_ENV: dev-003            # bisa diganti saat "Run pipeline"
-  script:
-    - helm upgrade --install my-app ./chart -n "$TARGET_ENV"
-```
-
-Kalau job sudah punya `before_script`/`after_script` sendiri, sisipkan bagiannya:
-
-```yaml
-  before_script:
-    - !reference [.patok-scripts, check]
-    - ...langkah kamu
-  after_script:
-    - !reference [.patok-scripts, report]
-```
-
-`.patok-deploy` juga memasang `resource_group: patok-$TARGET_ENV`, sehingga GitLab tidak menjalankan dua deploy ke env yang sama secara bersamaan.
-
-5. **(Opsional) Lepas otomatis saat MR di-merge.** Isi `GITLAB_WEBHOOK_SECRET` dengan string acak, lalu di group Minerva & EVA (atau per project): **Settings → Webhooks → Add new webhook**:
+3. **Pasang auto-claim di pipeline** setiap repo aplikasi: ikuti [tutorial di bawah](#tutorial-auto-claim-dari-pipeline-gitlab).
+3. **(Opsional) Lepas otomatis saat MR di-merge.** Isi `GITLAB_WEBHOOK_SECRET` dengan string acak, lalu di group Minerva & EVA (atau per project): **Settings → Webhooks → Add new webhook**:
    - URL: `https://<patok-host>/webhooks/gitlab`
    - Secret token: nilai `GITLAB_WEBHOOK_SECRET`
    - Trigger: centang **Merge request events** saja
 
    Patok hanya bereaksi pada MR yang di-merge, dan hanya melepas claim yang **project**-nya sama dengan project MR dan **branch**-nya sama dengan source branch MR. Kalau `GITLAB_WEBHOOK_SECRET` kosong, endpoint ini mati (404); token yang salah ditolak (401).
+
+### Tutorial: auto-claim dari pipeline GitLab
+
+Dengan ini, setiap job deploy bertanya ke Patok dulu sebelum deploy: env/service yang kosong otomatis di-claim atas nama orang yang menjalankan pipeline, dan deploy ke service yang dipegang orang lain ditolak.
+
+#### Langkah 1 — Simpan template di GitLab (sekali saja)
+
+`include:` di GitLab hanya bisa membaca file dari project GitLab, sedangkan repo Patok ada di GitHub. Salin [`ci/patok.yml`](ci/patok.yml) ke satu project GitLab yang bisa dibaca semua repo, misalnya `platform/ci-templates` (path file `/patok.yml`). Kalau template di repo ini berubah, salin ulang ke sana.
+
+#### Langkah 2 — Siapkan token dan variable (sekali per group)
+
+1. Buat token acak, misalnya `openssl rand -hex 32`, lalu isi ke env server Patok sebagai **`CI_TOKEN`**.
+2. Di GitLab, buka group **Minerva** (lalu ulangi untuk **EVA**) → **Settings → CI/CD → Variables → Add variable**:
+
+| Key | Value | Flag |
+|---|---|---|
+| `PATOK_URL` | `https://patok.kantor.internal` (tanpa `/` di akhir) | **Protected: jangan dicentang** |
+| `PATOK_TOKEN` | sama persis dengan `CI_TOKEN` di server | **Masked: centang**, **Protected: jangan dicentang** |
+
+> ⚠️ Variable yang dicentang **Protected** hanya terbaca di branch/tag protected. Branch fitur biasanya tidak protected, jadi auto-claim diam-diam tidak jalan. Ini penyebab paling sering.
+
+#### Langkah 3 — Ubah job deploy di `.gitlab-ci.yml` setiap repo
+
+```yaml
+include:
+  - project: 'platform/ci-templates'   # project tempat patok.yml disimpan (langkah 1)
+    ref: main
+    file: '/patok.yml'
+
+deploy:dev:
+  extends: .patok-deploy               # ← ini yang memicu cek + auto-claim
+  stage: deploy
+  when: manual
+  variables:
+    TARGET_ENV: dev-003                # nama env persis seperti di Patok; bisa diganti saat "Run pipeline"
+  script:
+    - helm upgrade --install my-app ./chart -n "$TARGET_ENV"
+```
+
+Kalau job sudah punya `before_script`/`after_script` sendiri, milik template tertimpa. Sisipkan bagiannya secara manual:
+
+```yaml
+  before_script:
+    - !reference [.patok-scripts, check]    # cek + auto-claim; taruh paling atas
+    - ...langkah kamu
+  after_script:
+    - !reference [.patok-scripts, report]   # catat hasil deploy ke Patok
+```
+
+Syarat lain:
+- Image job harus punya **`curl`**.
+- Runner harus bisa mengakses `PATOK_URL` (DNS / network policy).
+- `.patok-deploy` juga memasang `resource_group: patok-$TARGET_ENV`, sehingga GitLab tidak menjalankan dua deploy ke env yang sama secara bersamaan.
+
+Service tidak perlu didaftarkan dulu: project GitLab (`CI_PROJECT_PATH`) otomatis terdaftar sebagai service saat pertama kali deploy (tanda **CI** di halaman Admin).
+
+#### Langkah 4 — Coba jalankan
+
+Jalankan job deploy, lalu lihat baris paling atas di log job:
+
+| Log | Artinya |
+|---|---|
+| `✅ patok: dev-003 (cart-svc) kosong, otomatis di-claim untuk @andi sampai …` | Service di-claim atas nama orang yang menjalankan pipeline (durasi `DEFAULT_CLAIM_MINUTES`, default 4 jam). Kalau kamu sudah memegang service lain di env itu, claim ini bergabung ke sesimu. Deploy lanjut. |
+| `✅ patok: dev-003 (cart-svc) dipegang @andi sampai …, lanjut deploy` atau `@budi anggota tim di claim @andi …` | Kamu sudah memegangnya, atau kamu anggota tim claim itu. Deploy lanjut. |
+| `⛔ patok: deploy ke dev-003 DITOLAK (HTTP 409)` + `dev-003 (cart-svc) sedang dipakai @citra …` | Dipegang orang lain; log menyebut siapa, branch-nya, dan sampai kapan. Pilih env lain, antre, atau minta dilepas. |
+
+Setelah ter-claim otomatis, tambahkan kode tiket dari kartu di dashboard lewat **+ Tiket**.
+
+#### Kalau tidak ter-claim otomatis
+
+| Yang terlihat di log job | Penyebab | Perbaikan |
+|---|---|---|
+| Tidak ada baris `patok:` sama sekali | Job tidak memakai template | Pastikan `include` + `extends: .patok-deploy`, atau `!reference [.patok-scripts, check]` kalau punya `before_script` sendiri |
+| `set PATOK_URL…` / `set PATOK_TOKEN…` | Variable tidak terbaca | Pasang di level group, dan **hapus centang Protected** |
+| `set TARGET_ENV…` | Nama env kosong | Isi `TARGET_ENV` di job atau saat *Run pipeline* |
+| `DITOLAK (HTTP 401)` | `PATOK_TOKEN` ≠ `CI_TOKEN` di server | Samakan nilainya |
+| `DITOLAK (HTTP 404)` | `TARGET_ENV` tidak ada di Patok | Pakai nama persis seperti di dashboard (mis. `dev-003`) |
+| `DITOLAK (HTTP 403)` | Env sedang dinonaktifkan admin | Aktifkan di halaman Admin, atau pilih env lain |
+| `DITOLAK (HTTP 000)` | Runner tidak bisa menghubungi Patok | Cek `PATOK_URL` (`https://`, tanpa `/` di akhir) dan akses jaringan runner |
+| `this job image needs curl` | Image tanpa curl | Pakai image yang ada curl, atau install dulu |
+
+Untuk mencoba alurnya di laptop tanpa GitLab, pakai `make deploy ENV=dev-005 AS=andi PROJECT=minerva/backend/cart-svc` (lihat [Menjalankan secara lokal](#menjalankan-secara-lokal-dev-mode)).
 
 ## Notifikasi MS Teams
 
