@@ -28,6 +28,8 @@ type Policy struct {
 	// BaseBranches are the shared branches (lower-cased) a service may be left on after a claim
 	// ends; anything else counts as a feature branch. Release tags (v1.2.3) also count as base.
 	BaseBranches map[string]bool
+	// TicketURLTemplate turns a ticket code into a link ("https://itsm.example/browse/{code}").
+	TicketURLTemplate string
 }
 
 var releaseTagRe = regexp.MustCompile(`^v?\d+\.\d+`)
@@ -114,7 +116,7 @@ func scanEnv(r pgx.CollectableRow) (Environment, error) {
 }
 
 const claimSelect = `
-SELECT c.id, e.name, c.whole_env, sv.id, sv.name, sv.gitlab_project, sv.kind, c.username, c.branch, c.purpose, c.ticket,
+SELECT c.id, e.name, c.whole_env, sv.id, sv.name, sv.gitlab_project, sv.kind, c.username, c.branch, c.purpose, c.ticket, c.ticket_url,
        c.source, c.members, c.started_at, c.expires_at, c.released_at, c.release_reason
 FROM claims c
 JOIN environments e ON e.id = c.environment_id
@@ -124,7 +126,7 @@ func scanClaim(r pgx.CollectableRow) (Claim, error) {
 	var c Claim
 	var svID *int
 	var svName, svProject, svKind *string
-	err := r.Scan(&c.ID, &c.Env, &c.WholeEnv, &svID, &svName, &svProject, &svKind, &c.Username, &c.Branch, &c.Purpose, &c.Ticket,
+	err := r.Scan(&c.ID, &c.Env, &c.WholeEnv, &svID, &svName, &svProject, &svKind, &c.Username, &c.Branch, &c.Purpose, &c.Ticket, &c.TicketURL,
 		&c.Source, &c.Members, &c.StartedAt, &c.ExpiresAt, &c.ReleasedAt, &c.ReleaseReason)
 	if svID != nil {
 		c.Service = &ServiceRef{ID: *svID, Name: *svName, Project: *svProject, Kind: *svKind}
@@ -492,7 +494,8 @@ type ClaimInput struct {
 	WholeEnv   bool
 	Branch     string
 	Purpose    string
-	Ticket     string // Planner task link or ticket id; shared by the session
+	Ticket     string // ticket code (ITSM-1234); shared by the session
+	TicketURL  string // optional link to the ticket
 	Members    []string
 	Source     string // web | ci
 }
@@ -646,7 +649,7 @@ func (s *Service) ClaimMany(ctx context.Context, actor, envName string, in Claim
 	} else if dur, err = s.checkDuration(in.Duration); err != nil {
 		return nil, err
 	}
-	ticket, err := cleanTicket(in.Ticket)
+	ticket, ticketURL, err := cleanTicket(in.Ticket, in.TicketURL)
 	if err != nil {
 		return nil, err
 	}
@@ -758,15 +761,16 @@ func (s *Service) ClaimMany(ctx context.Context, actor, envName string, in Claim
 			expiresAt = &exp
 		}
 		// One ticket per session: a new one replaces it, none inherits it (e.g. a CI auto-claim).
-		if ticket == "" {
+		if ticket == "" && ticketURL == "" {
 			for _, c := range mine {
-				if c.Ticket != "" {
-					ticket = c.Ticket
+				if c.Ticket != "" || c.TicketURL != "" {
+					ticket, ticketURL = c.Ticket, c.TicketURL
 					break
 				}
 			}
 		} else if len(mine) > 0 {
-			if _, err := tx.Exec(ctx, `UPDATE claims SET ticket = $2 WHERE id = ANY($1)`, claimIDs(mine), ticket); err != nil {
+			if _, err := tx.Exec(ctx, `UPDATE claims SET ticket = $2, ticket_url = $3 WHERE id = ANY($1)`,
+				claimIDs(mine), ticket, ticketURL); err != nil {
 				return err
 			}
 		}
@@ -793,7 +797,7 @@ func (s *Service) ClaimMany(ctx context.Context, actor, envName string, in Claim
 
 		for _, sv := range services {
 			claim := Claim{Env: env.Name, WholeEnv: in.WholeEnv, Service: sv, Username: actor,
-				Branch: strings.TrimSpace(in.Branch), Purpose: strings.TrimSpace(in.Purpose), Ticket: ticket,
+				Branch: strings.TrimSpace(in.Branch), Purpose: strings.TrimSpace(in.Purpose), Ticket: ticket, TicketURL: ticketURL,
 				Source: in.Source, StartedAt: now, Members: members, ExpiresAt: expiresAt}
 			claim.normalize()
 			var serviceID *int
@@ -801,10 +805,10 @@ func (s *Service) ClaimMany(ctx context.Context, actor, envName string, in Claim
 				serviceID = &sv.ID
 			}
 			err = tx.QueryRow(ctx, `
-				INSERT INTO claims (environment_id, whole_env, service_id, username, branch, purpose, source, started_at, expires_at, members, ticket)
-				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
+				INSERT INTO claims (environment_id, whole_env, service_id, username, branch, purpose, source, started_at, expires_at, members, ticket, ticket_url)
+				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id`,
 				env.ID, claim.WholeEnv, serviceID, claim.Username, claim.Branch, claim.Purpose, claim.Source,
-				claim.StartedAt, claim.ExpiresAt, claim.Members, claim.Ticket).Scan(&claim.ID)
+				claim.StartedAt, claim.ExpiresAt, claim.Members, claim.Ticket, claim.TicketURL).Scan(&claim.ID)
 			if isUniqueViolation(err) {
 				return &Error{Status: http.StatusConflict, Code: "env_held", Message: claim.Scope(env.Name) + " baru saja di-claim orang lain"}
 			}
@@ -1059,7 +1063,6 @@ type CICheckInput struct {
 	Project     string `json:"project"`
 	PipelineURL string `json:"pipelineUrl"`
 	Force       bool   `json:"force"`
-	Ticket      string `json:"ticket"` // optional, from $PATOK_TICKET
 }
 
 type CICheckResult struct {
@@ -1124,7 +1127,7 @@ func (s *Service) CICheck(ctx context.Context, in CICheckInput, isAdmin func(str
 	}
 
 	claim, err := s.Claim(ctx, in.User, env.Name, ClaimInput{ServiceID: serviceID, WholeEnv: service == nil,
-		Branch: in.Ref, Purpose: "auto-claim dari pipeline", Source: "ci", Ticket: in.Ticket})
+		Branch: in.Ref, Purpose: "auto-claim dari pipeline", Source: "ci"})
 	if err != nil {
 		return nil, err
 	}
@@ -1176,7 +1179,7 @@ func (s *Service) RecordDeployment(ctx context.Context, in DeploymentInput) (*De
 // It is safe to run from several replicas at once.
 func (s *Service) Sweep(ctx context.Context) error {
 	now := s.Now()
-	const returning = `RETURNING e.name, g.teams_webhook_url, c.username, c.branch, c.expires_at, c.started_at, c.purpose, c.ticket,
+	const returning = `RETURNING e.name, g.teams_webhook_url, c.username, c.branch, c.expires_at, c.started_at, c.purpose, c.ticket, c.ticket_url,
 		c.whole_env, (SELECT name FROM services WHERE id = c.service_id)`
 	type hit struct {
 		env, webhook string
@@ -1186,7 +1189,7 @@ func (s *Service) Sweep(ctx context.Context) error {
 		var h hit
 		var svc *string
 		err := r.Scan(&h.env, &h.webhook, &h.claim.Username, &h.claim.Branch, &h.claim.ExpiresAt, &h.claim.StartedAt,
-			&h.claim.Purpose, &h.claim.Ticket, &h.claim.WholeEnv, &svc)
+			&h.claim.Purpose, &h.claim.Ticket, &h.claim.TicketURL, &h.claim.WholeEnv, &svc)
 		if svc != nil {
 			h.claim.Service = &ServiceRef{Name: *svc}
 		}

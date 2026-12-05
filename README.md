@@ -113,7 +113,7 @@ Hal yang perlu diketahui:
 - **Pemegang** bisa menambah waktu, mengubah anggota tim, dan melepas. **Anggota tim** hanya boleh deploy. **Admin** bisa menambah waktu dan melepas paksa claim siapa pun.
 - Claim tanpa batas waktu hanya berakhir kalau dilepas manual oleh pemegang atau admin.
 - **Dilepas otomatis saat MR di-merge**: kalau webhook GitLab dipasang (lihat [Memasang di GitLab](#memasang-di-gitlab-self-hosted)), claim service yang branch-nya sama dengan source branch MR yang baru di-merge langsung dilepas (alasan "MR di-merge" di riwayat), tanpa menunggu habis waktu.
-- **Tiket**: saat claim, tempel link task **Microsoft Planner** (di Planner: buka task → `⋯` → *Salin link ke tugas*), link lain (Jira, dll.), atau ID singkat seperti `MIN-123`. Tiket tampil di kartu, detail env, dan riwayat; bisa dicari di dashboard. Notifikasi Teams memuat tiketnya plus tombol **Buka task Planner**. Satu tiket per sesi: claim service berikutnya (termasuk auto-claim CI) ikut tiket sesi itu, dan pemegang atau admin bisa mengubahnya di detail env. Dari pipeline, isi variable `PATOK_TICKET` saat *Run pipeline*.
+- **Tiket**: saat claim, isi **kode tiket** (mis. `ITSM-1234`) dan, kalau ada, link-nya (task Planner: `⋯` → *Salin link ke tugas*, atau halaman ITSM). Kode tampil di kartu, detail env, riwayat, dan notifikasi Teams, dan bisa diklik siapa saja untuk membuka tiketnya: ke link yang diisi, atau, kalau link kosong dan `TICKET_URL_TEMPLATE` diatur, ke halaman tiket yang dibentuk dari kodenya. Tiket bisa dicari di dashboard. Satu tiket per sesi: claim service berikutnya (termasuk auto-claim CI) ikut tiket sesi itu. Claim tanpa tiket (mis. auto-claim dari pipeline) bisa dilengkapi belakangan oleh pemegangnya lewat tombol **+ Tiket** di kartu dashboard atau di detail env; admin juga bisa mengubahnya di detail env.
 - **Tipe service (BE/FE)**: ditebak dari path GitLab (`.../backend/...`, `-svc`, `-api` → BE; `.../frontend/...`, `-web`, `-portal` → FE), dan bisa diubah admin. Hanya untuk tampilan: dialog claim mengelompokkan service per tipe.
 
 #### Antrean
@@ -191,7 +191,7 @@ Setiap group bisa punya webhook Teams sendiri (diatur di halaman Admin). Kalau t
 
 | Kejadian | Kapan | Isi kartu |
 |---|---|---|
-| Claim | Env di-claim (web atau auto-claim CI) | Pemegang, branch, sampai kapan, keperluan, anggota, tiket + tombol **Buka task Planner** |
+| Claim | Env di-claim (web atau auto-claim CI) | Pemegang, branch, sampai kapan, keperluan, anggota, kode tiket + tombol **Buka tiket** |
 | Dilepas | Pemegang melepas, atau admin melepas paksa | Siapa yang melepas |
 | Habis waktu | Sweeper melepas claim yang habis | Env sekarang kosong |
 | Hampir habis | 30 menit sebelum habis | Ajakan menambah waktu |
@@ -334,7 +334,7 @@ Lalu buka **http://localhost:5173** dan masuk dengan username apa saja, misalnya
 | Perintah | Kegunaan |
 |---|---|
 | `make dev-oauth` | Seperti `make dev`, tapi login lewat tombol **Masuk dengan GitLab** yang asli, terhubung ke GitLab tiruan di :9999 (pilih username di halamannya). GitLab tiruan juga melayani pencarian user, branch, dan avatar. Cocok untuk mencoba alur OAuth dan pencarian. |
-| `make deploy ENV=dev-003 AS=andi` | Simulasi job deploy GitLab: cek ke Patok, "deploy", lalu catat hasilnya, sama seperti `ci/patok.yml`. Project (= service) diatur dengan `PROJECT=minerva/backend/cart-svc`. Tiket dikirim dengan `TICKET=<link Planner>`. Tambahkan `ARGS=--fail` untuk deploy gagal, atau `ARGS=--force` untuk force deploy (harus admin, mis. `AS=lead`). |
+| `make deploy ENV=dev-003 AS=andi` | Simulasi job deploy GitLab: cek ke Patok, "deploy", lalu catat hasilnya, sama seperti `ci/patok.yml`. Project (= service) diatur dengan `PROJECT=minerva/backend/cart-svc`. Tambahkan `ARGS=--fail` untuk deploy gagal, atau `ARGS=--force` untuk force deploy (harus admin, mis. `AS=lead`). |
 | `make merge BRANCH=feat/x PROJECT=minerva/backend/cart-svc` | Simulasi webhook GitLab "MR di-merge": claim service dengan branch itu langsung dilepas dan orang di antrean dikabari. `AS=lead` mengatur siapa yang merge. |
 | `make reset-db` | Hapus semua data lokal lalu isi ulang data contoh. |
 | `make seed` | Isi data contoh saja (kalau database kosong). |
@@ -384,6 +384,7 @@ Dev mode (`AUTH_MODE=dev`) dan GitLab tiruan hanya untuk laptop sendiri: siapa p
 | `INDEFINITE_REMINDER_HOURS` | `24` | Interval pengingat Teams untuk claim tanpa batas |
 | `BASE_BRANCHES` | `main,master,develop,development,staging` | Branch bersama. Service yang masih di branch lain (selain tag rilis seperti `v2.3.0`) setelah claim-nya selesai ditandai **Belum dikembalikan** |
 | `GITLAB_WEBHOOK_SECRET` | — | Secret token webhook GitLab untuk melepas claim otomatis saat MR di-merge. Kosong = endpoint `/webhooks/gitlab` mati |
+| `TICKET_URL_TEMPLATE` | — | Link tiket dari kodenya, mis. `https://itsm.kantor.internal/browse/{code}`. Kalau diisi, kode tiket tanpa link tetap bisa diklik |
 | `TZ` | — | Set `Asia/Jakarta` supaya jam di pesan CI/Teams sesuai WIB |
 | `WEB_DIR` | — | Folder hasil build web (sudah diset di Docker image) |
 
@@ -429,7 +430,6 @@ deploy:dev:
   when: manual
   variables:
     TARGET_ENV: dev-003            # bisa diganti saat "Run pipeline"
-    PATOK_TICKET: ""               # opsional: link task Planner, isi saat "Run pipeline"
   script:
     - helm upgrade --install my-app ./chart -n "$TARGET_ENV"
 ```
@@ -465,11 +465,11 @@ Event yang dikirim: claim, release, claim habis, pengingat hampir habis, penging
 | Method | Path | Auth |
 |---|---|---|
 | GET | `/api/me`, `/api/groups`, `/api/environments[?group=]`, `/api/environments/:name[/history]` | session |
-| POST | `/api/environments/:name/claim` `{serviceId, durationMinutes, branch, purpose, ticket, members}` (satu service) | session |
+| POST | `/api/environments/:name/claim` `{serviceId, durationMinutes, branch, purpose, ticket, ticketUrl, members}` (satu service) | session |
 | POST | `/api/environments/:name/claim` `{wholeEnv: true, indefinite: true, purpose}` (seluruh env, tanpa batas) | session |
 | POST | `/api/environments/:name/claim` `{serviceIds: [1, 2], durationMinutes, branch}` (beberapa service, satu sesi) | session |
 | POST | `/api/environments/:name/session/extend` `{durationMinutes, holder?}` · `/session/release` `{holder?}` | session (pemilik/admin) |
-| PUT | `/api/environments/:name/session/members` `{members, holder?}` · `/session/ticket` `{ticket, holder?}` | session (pemilik/admin) |
+| PUT | `/api/environments/:name/session/members` `{members, holder?}` · `/session/ticket` `{ticket, ticketUrl, holder?}` | session (pemilik/admin) |
 | POST | `/api/claims/:id/extend` `{durationMinutes}` · `/api/claims/:id/release` (satu claim saja) | session (pemilik/admin) |
 | PUT | `/api/claims/:id/members` `{members: ["budi"]}` | session (pemilik/admin) |
 | POST | `/api/environments/:name/queue` `{serviceId}` atau `{wholeEnv: true}` · DELETE `/api/queue/:id` | session (batal: pemilik/admin) |

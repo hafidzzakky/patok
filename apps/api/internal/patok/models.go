@@ -63,7 +63,8 @@ type Claim struct {
 	Username      string      `json:"username"`
 	Branch        string      `json:"branch"`
 	Purpose       string      `json:"purpose"`
-	Ticket        string      `json:"ticket"`
+	Ticket        string      `json:"ticket"`    // code shown on the card, e.g. ITSM-1234
+	TicketURL     string      `json:"ticketUrl"` // optional link (Planner task, ITSM page)
 	Source        string      `json:"source"`
 	Members       []string    `json:"members"` // other usernames allowed to deploy while held
 	StartedAt     time.Time   `json:"startedAt"`

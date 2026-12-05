@@ -53,7 +53,8 @@ func run() error {
 		AllowIndefinite:    cfg.AllowIndefinite,
 		IndefiniteReminder: cfg.IndefiniteReminder,
 		BaseBranches:       cfg.BaseBranches,
-	}, notify.NewTeams(cfg.PublicURL), cfg.TeamsWebhookURL)
+		TicketURLTemplate:  cfg.TicketURLTemplate,
+	}, notify.NewTeams(cfg.PublicURL, cfg.TicketURLTemplate), cfg.TeamsWebhookURL)
 	go svc.RunSweeper(ctx, time.Minute)
 
 	authn := auth.New(cfg)

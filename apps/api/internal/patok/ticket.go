@@ -9,29 +9,35 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-const maxTicketLen = 1000
+const maxTicketURLLen = 1000
 
-// ticketIDRe is a short ticket id such as MIN-123 or #4521.
-var ticketIDRe = regexp.MustCompile(`^[A-Za-z0-9#][A-Za-z0-9_.#/-]{0,63}$`)
+var (
+	// ticketCodeRe is a ticket code such as ITSM-1234, MIN-123 or #4521.
+	ticketCodeRe = regexp.MustCompile(`^[A-Za-z0-9#][A-Za-z0-9_.#/-]{0,63}$`)
+	// codeInURLRe finds a Jira/ITSM-style code in a link (…/browse/ITSM-1234).
+	codeInURLRe = regexp.MustCompile(`[A-Z][A-Z0-9]+-[0-9]+`)
+)
 
-// cleanTicket accepts an http(s) link (a Planner "Copy link to task", Jira, ...) or a short ticket
-// id such as "MIN-123". Empty means no ticket.
-func cleanTicket(t string) (string, error) {
-	t = strings.TrimSpace(t)
-	if t == "" {
-		return "", nil
+// cleanTicket validates a ticket code (shown on the card) and its optional link. A link typed in
+// the code field is moved to the link; a code is taken from the link when none is given.
+func cleanTicket(code, link string) (string, string, error) {
+	code, link = strings.TrimSpace(code), strings.TrimSpace(link)
+	if strings.Contains(code, "://") && link == "" {
+		code, link = "", code
 	}
-	if strings.Contains(t, "://") {
-		u, err := url.Parse(t)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || len(t) > maxTicketLen {
-			return "", errInvalid("link tiket tidak valid; tempel link task dari Planner (⋯ → Salin link ke tugas)")
+	if link != "" {
+		u, err := url.Parse(link)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || len(link) > maxTicketURLLen {
+			return "", "", errInvalid("link tiket tidak valid; tempel link yang diawali https://")
 		}
-		return t, nil
+		if code == "" {
+			code = codeInURLRe.FindString(u.Path + " " + u.RawQuery)
+		}
 	}
-	if !ticketIDRe.MatchString(t) {
-		return "", errInvalid("tiket berupa link (mis. dari Planner) atau ID singkat tanpa spasi, mis. MIN-123")
+	if code != "" && !ticketCodeRe.MatchString(code) {
+		return "", "", errInvalid("kode tiket tanpa spasi, mis. ITSM-1234")
 	}
-	return t, nil
+	return strings.ToUpper(code), link, nil
 }
 
 // IsPlannerURL reports whether t links to a Microsoft Planner task (web, new Planner, or the
@@ -51,28 +57,38 @@ func IsPlannerURL(t string) bool {
 	return false
 }
 
-// TicketLabel is how a ticket is shown in Teams: "Planner" for a Planner task, the host for other
-// links, the id itself otherwise. link is empty for a plain id.
-func TicketLabel(t string) (label, link string) {
-	if t == "" {
-		return "", ""
+// TicketHref is where a ticket opens: its own link, else the code filled into the
+// TICKET_URL_TEMPLATE ("https://itsm.example/browse/{code}"), else nothing.
+func TicketHref(code, link, template string) string {
+	if link != "" {
+		return link
 	}
-	if !strings.Contains(t, "://") {
-		return t, ""
+	if code != "" && strings.Contains(template, "{code}") {
+		return strings.ReplaceAll(template, "{code}", url.PathEscape(code))
 	}
-	if IsPlannerURL(t) {
-		return "Task Planner", t
-	}
-	u, err := url.Parse(t)
-	if err != nil {
-		return t, ""
-	}
-	return strings.TrimPrefix(u.Hostname(), "www."), t
+	return ""
 }
 
-// UpdateSessionTicket sets the ticket of holder's claims in env (empty clears it).
-func (s *Service) UpdateSessionTicket(ctx context.Context, actor, envName, holder, ticket string, isAdmin bool) ([]Claim, error) {
-	clean, err := cleanTicket(ticket)
+// TicketLabel is what a ticket shows as: its code, else "Task Planner" or the link's host.
+func TicketLabel(code, link string) string {
+	if code != "" {
+		return code
+	}
+	if link == "" {
+		return ""
+	}
+	if IsPlannerURL(link) {
+		return "Task Planner"
+	}
+	if u, err := url.Parse(link); err == nil && u.Host != "" {
+		return strings.TrimPrefix(u.Hostname(), "www.")
+	}
+	return link
+}
+
+// UpdateSessionTicket sets the ticket of holder's claims in env (both empty clears it).
+func (s *Service) UpdateSessionTicket(ctx context.Context, actor, envName, holder, code, link string, isAdmin bool) ([]Claim, error) {
+	code, link, err := cleanTicket(code, link)
 	if err != nil {
 		return nil, err
 	}
@@ -82,14 +98,15 @@ func (s *Service) UpdateSessionTicket(ctx context.Context, actor, envName, holde
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE claims SET ticket = $2 WHERE id = ANY($1)`, claimIDs(mine), clean); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE claims SET ticket = $2, ticket_url = $3 WHERE id = ANY($1)`,
+			claimIDs(mine), code, link); err != nil {
 			return err
 		}
 		for i := range mine {
-			mine[i].Ticket = clean
+			mine[i].Ticket, mine[i].TicketURL = code, link
 		}
 		out = mine
-		return audit(ctx, tx, actor, "update_ticket", env.Name, ScopeOf(env.Name, mine)+" "+clean)
+		return audit(ctx, tx, actor, "update_ticket", env.Name, strings.TrimSpace(ScopeOf(env.Name, mine)+" "+code+" "+link))
 	})
 	return out, err
 }

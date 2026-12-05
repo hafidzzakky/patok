@@ -34,7 +34,7 @@ import {
 } from '../components/icons'
 import { KindBadge } from '../components/KindBadge'
 import { QueueButton } from '../components/QueueButton'
-import { TicketField, ticketInfo } from '../components/Ticket'
+import { TicketField, hasTicket, ticketInfo, ticketOf } from '../components/Ticket'
 import { Segmented } from '../components/Segmented'
 import {
   canDeploy,
@@ -184,9 +184,9 @@ function Hero({ env, me, now, onClaim }: { env: Environment; me: Me; now: number
                     <Truncate text={`${claim.service.name} · ${claim.service.project}`} className="text-base-content/80" />
                   </div>
                 )}
-                {(claim.ticket || canManage) && (
+                {(hasTicket(ticketOf(claim)) || canManage) && (
                   <div className="flex min-w-0 items-center">
-                    <TicketField env={env.name} holder={claim.username} ticket={claim.ticket} canEdit={canManage} />
+                    <TicketField env={env.name} holder={claim.username} ticket={ticketOf(claim)} canEdit={canManage} />
                   </div>
                 )}
                 {claim.purpose && <Truncate text={claim.purpose} lines={2} as="p" className="max-w-prose text-base-content/75" />}
@@ -327,7 +327,7 @@ function SessionRow({ env, session: x, me, now }: { env: Environment; session: S
             <Truncate text={x.branches.join(', ') || '—'} className="font-mono" />
             {x.members.length > 0 && <span className="shrink-0">· +{x.members.length} tim</span>}
           </div>
-          {(x.ticket || manage) && (
+          {(hasTicket(x.ticket) || manage) && (
             <div className="mt-1.5 flex min-w-0">
               <TicketField env={env.name} holder={x.username} ticket={x.ticket} canEdit={manage} />
             </div>
@@ -704,7 +704,7 @@ function deployEvent(d: Deployment): Event {
 function claimEvents(c: Claim): Event[] {
   const planned =
     c.expiresAt === null ? 'tanpa batas' : formatDuration((new Date(c.expiresAt).getTime() - new Date(c.startedAt).getTime()) / 60_000)
-  const detail = [c.branch, c.ticket ? ticketInfo(c.ticket).label : '', c.purpose, c.members.length ? `tim: @${c.members.join(', @')}` : ''].filter(Boolean).join(' · ')
+  const detail = [c.branch, ticketInfo(ticketOf(c)).label, c.purpose, c.members.length ? `tim: @${c.members.join(', @')}` : ''].filter(Boolean).join(' · ')
   const out: Event[] = [
     {
       key: `c${c.id}`,
