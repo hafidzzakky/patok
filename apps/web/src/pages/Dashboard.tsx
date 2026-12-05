@@ -56,6 +56,7 @@ export function Dashboard({ me }: { me: Me }) {
               c.branch.toLowerCase().includes(q) ||
               c.service?.name.toLowerCase().includes(q) ||
               c.ticket?.toLowerCase().includes(q) ||
+              c.ticketUrl?.toLowerCase().includes(q) ||
               c.members.some((m) => m.toLowerCase().includes(q)),
           ) ||
           // "Where is feat/refund-flow deployed?": match what runs in the env, too.

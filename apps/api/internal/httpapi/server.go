@@ -128,6 +128,7 @@ func (s *Server) me(c *fiber.Ctx) error {
 			"allowIndefinite":          p.AllowIndefinite,
 			"indefiniteReminderHours":  int(p.IndefiniteReminder.Hours()),
 			"baseBranches":             sortedKeys(p.BaseBranches),
+			"ticketUrlTemplate":        p.TicketURLTemplate,
 		},
 	})
 }
@@ -178,6 +179,7 @@ type claimBody struct {
 	Branch          string   `json:"branch"`
 	Purpose         string   `json:"purpose"`
 	Ticket          string   `json:"ticket"`
+	TicketURL       string   `json:"ticketUrl"`
 	Members         []string `json:"members"`
 }
 
@@ -189,7 +191,7 @@ func (s *Server) claim(c *fiber.Ctx) error {
 	cl, err := s.svc.ClaimMany(c.Context(), auth.CurrentUser(c).Username, c.Params("name"), patok.ClaimInput{
 		Duration: time.Duration(b.DurationMinutes) * time.Minute, Indefinite: b.Indefinite,
 		ServiceID: b.ServiceID, ServiceIDs: b.ServiceIDs, WholeEnv: b.WholeEnv,
-		Branch: b.Branch, Purpose: b.Purpose, Ticket: b.Ticket, Members: b.Members, Source: "web",
+		Branch: b.Branch, Purpose: b.Purpose, Ticket: b.Ticket, TicketURL: b.TicketURL, Members: b.Members, Source: "web",
 	})
 	if err != nil {
 		return err
@@ -302,13 +304,14 @@ func (s *Server) sessionMembers(c *fiber.Ctx) error {
 func (s *Server) sessionTicket(c *fiber.Ctx) error {
 	var b struct {
 		Holder string `json:"holder"`
-		Ticket string `json:"ticket"`
+		Ticket    string `json:"ticket"`
+		TicketURL string `json:"ticketUrl"`
 	}
 	if err := c.BodyParser(&b); err != nil {
 		return bad("body tidak valid")
 	}
 	u := auth.CurrentUser(c)
-	cl, err := s.svc.UpdateSessionTicket(c.Context(), u.Username, c.Params("name"), b.Holder, b.Ticket, u.IsAdmin)
+	cl, err := s.svc.UpdateSessionTicket(c.Context(), u.Username, c.Params("name"), b.Holder, b.Ticket, b.TicketURL, u.IsAdmin)
 	if err != nil {
 		return err
 	}

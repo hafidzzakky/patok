@@ -142,8 +142,8 @@ export function useSessionMembers() {
 }
 
 export function useSessionTicket() {
-  return useClaimMutation(({ name, holder, ticket }: { name: string; holder?: string; ticket: string }) =>
-    put<Claim[]>(sessionUrl(name, 'ticket'), { holder, ticket }),
+  return useClaimMutation(({ name, holder, ticket, ticketUrl }: { name: string; holder?: string; ticket: string; ticketUrl: string }) =>
+    put<Claim[]>(sessionUrl(name, 'ticket'), { holder, ticket, ticketUrl }),
   )
 }
 

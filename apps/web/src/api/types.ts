@@ -15,6 +15,8 @@ export interface Policy {
   indefiniteReminderHours: number
   /** Shared branches; a service left on another ref after its claim ends is flagged. */
   baseBranches: string[]
+  /** Turns a ticket code into a link, e.g. https://itsm.example/browse/{code} ('' = off). */
+  ticketUrlTemplate: string
 }
 
 export interface Me {
@@ -56,8 +58,10 @@ export interface Claim {
   username: string
   branch: string
   purpose: string
-  /** Planner task link (or another link / ticket id); shared by the holder's claims in the env. */
+  /** Ticket code shown on cards (ITSM-1234); shared by the holder's claims in the env. */
   ticket: string
+  /** Optional link to the ticket (Planner task, ITSM page). */
+  ticketUrl: string
   source: 'web' | 'ci'
   /** Teammates who may also deploy while this claim is held. */
   members: string[]
@@ -141,6 +145,7 @@ export interface ClaimRequest {
   branch?: string
   purpose?: string
   ticket?: string
+  ticketUrl?: string
 }
 
 export interface EnvironmentInput {

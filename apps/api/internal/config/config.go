@@ -42,6 +42,8 @@ type Config struct {
 	// BaseBranches are shared branches; a service left on any other ref after its claim ends is
 	// flagged as "dirty" (still running someone's feature branch).
 	BaseBranches map[string]bool
+	// TicketURLTemplate turns a ticket code into a link, e.g. https://itsm.example/browse/{code}.
+	TicketURLTemplate string
 
 	// GitLabWebhookSecret is the "Secret token" of the GitLab webhook (Merge request events) that
 	// releases claims when their MR is merged. Empty disables /webhooks/gitlab.
@@ -67,6 +69,7 @@ func Load() (*Config, error) {
 		TeamsWebhookURL:     env("TEAMS_WEBHOOK_URL", ""),
 		GitLabWebhookSecret: env("GITLAB_WEBHOOK_SECRET", ""),
 		BaseBranches:        csvSet(env("BASE_BRANCHES", "main,master,develop,development,staging")),
+		TicketURLTemplate:   env("TICKET_URL_TEMPLATE", ""),
 	}
 
 	var err error

@@ -9,7 +9,7 @@ import { KIND_LABEL } from './KindBadge'
 import { QueueButton } from './QueueButton'
 import { Segmented } from './Segmented'
 import { canDeploy, scopeName, serviceClaims, sessions, wholeClaim } from './status'
-import { ticketError, ticketInfo } from './Ticket'
+import { NO_TICKET, TicketInputs, hasTicket, ticketError, ticketInfo, type Ticket } from './Ticket'
 import { useToast } from './Toast'
 import { Truncate } from './Truncate'
 
@@ -53,7 +53,7 @@ export function ClaimDialog({ env: opened, me, policy, onClose }: Props) {
   const [minutes, setMinutes] = useState(policy.defaultClaimMinutes)
   const [branch, setBranch] = useState('')
   const [purpose, setPurpose] = useState('')
-  const [ticket, setTicket] = useState('')
+  const [ticket, setTicket] = useState<Ticket>(NO_TICKET)
   const [members, setMembers] = useState<string[]>([])
 
   useEffect(() => {
@@ -66,7 +66,7 @@ export function ClaimDialog({ env: opened, me, policy, onClose }: Props) {
       setMinutes(policy.defaultClaimMinutes)
       setBranch('')
       setPurpose('')
-      setTicket('')
+      setTicket(NO_TICKET)
       setMembers([])
       claim.reset()
       d.showModal()
@@ -104,7 +104,7 @@ export function ClaimDialog({ env: opened, me, policy, onClose }: Props) {
   const ticketErr = ticketError(ticket)
   const ready = (effectiveScope === 'env' || chosen.length > 0) && !ticketErr
   // Joining my session keeps its ticket unless I type a new one.
-  const sessionTicket = joining ? mySession?.ticket ?? '' : ''
+  const sessionTicket = joining && mySession && hasTicket(mySession.ticket) ? mySession.ticket : null
 
   function toggle(id: number) {
     setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]))
@@ -123,7 +123,8 @@ export function ClaimDialog({ env: opened, me, policy, onClose }: Props) {
         ...(indefinite ? { indefinite: true } : { durationMinutes: minutes }),
         branch,
         purpose,
-        ticket: ticket.trim(),
+        ticket: ticket.code.trim(),
+        ticketUrl: ticket.url.trim(),
         members,
       },
       {
@@ -333,21 +334,14 @@ export function ClaimDialog({ env: opened, me, policy, onClose }: Props) {
           hint={
             ticketErr ? (
               <span className="text-error">{ticketErr}</span>
-            ) : sessionTicket && !ticket.trim() ? (
-              <>Ikut tiket sesimu: <span className="font-medium">{ticketInfo(sessionTicket).label}</span>. Isi untuk menggantinya.</>
+            ) : sessionTicket && !hasTicket(ticket) ? (
+              <>Ikut tiket sesimu: <span className="font-mono font-medium">{ticketInfo(sessionTicket).label}</span>. Isi untuk menggantinya.</>
             ) : (
-              <>Di Planner: buka task → <span className="font-medium">⋯</span> → <span className="font-medium">Salin link ke tugas</span>. Tampil di kartu dan notifikasi Teams.</>
+              <>Kode tampil di kartu dan notifikasi Teams; semua orang bisa klik untuk membuka tiketnya. Link task Planner: ⋯ → Salin link ke tugas.</>
             )
           }
         >
-          <input
-            className={`input w-full ${ticketErr ? 'input-error' : ''}`}
-            value={ticket}
-            onChange={(e) => setTicket(e.target.value)}
-            placeholder="Tempel link task Planner, atau ID seperti MIN-123"
-            inputMode="url"
-            autoComplete="off"
-          />
+          <TicketInputs value={ticket} onChange={setTicket} />
         </Field>
 
         <Field label={<>Keperluan {indefinite && <span className="text-warning">*</span>}</>}>

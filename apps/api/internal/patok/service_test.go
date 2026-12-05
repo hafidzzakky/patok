@@ -868,13 +868,17 @@ func TestTicket(t *testing.T) {
 	cart, _ := svc.CreateService(ctx, "lead", patok.ServiceInput{Group: "minerva", Project: "minerva/backend/cart-svc"})
 	const planner = "https://planner.cloud.microsoft/webui/plan/abc/view/board/task/T1?tid=x"
 
-	for _, bad := range []string{"javascript:alert(1)", "ftp://x/y", "two words", "https://"} {
-		if _, err := svc.Claim(ctx, "andi", "dev-001", patok.ClaimInput{ServiceID: pay.ID, Ticket: bad}); code(err) != "invalid" {
-			t.Fatalf("ticket %q: want invalid, got %v", bad, err)
+	for _, bad := range []patok.ClaimInput{
+		{Ticket: "javascript:alert(1)"}, {Ticket: "two words"}, {TicketURL: "ftp://x/y"}, {Ticket: "ITSM-1", TicketURL: "https://"},
+	} {
+		bad.ServiceID = pay.ID
+		if _, err := svc.Claim(ctx, "andi", "dev-001", bad); code(err) != "invalid" {
+			t.Fatalf("ticket %+v: want invalid, got %v", bad, err)
 		}
 	}
-	c, err := svc.Claim(ctx, "andi", "dev-001", patok.ClaimInput{ServiceID: pay.ID, Ticket: " " + planner + " "})
-	if err != nil || c.Ticket != planner {
+	// Code and link; the code is upper-cased.
+	c, err := svc.Claim(ctx, "andi", "dev-001", patok.ClaimInput{ServiceID: pay.ID, Ticket: " itsm-1234 ", TicketURL: planner})
+	if err != nil || c.Ticket != "ITSM-1234" || c.TicketURL != planner {
 		t.Fatalf("claim with ticket: %+v %v", c, err)
 	}
 	// A CI auto-claim joining the session inherits the ticket.
@@ -883,16 +887,21 @@ func TestTicket(t *testing.T) {
 		t.Fatal(err)
 	}
 	e, _ := svc.GetEnvironment(ctx, "dev-001")
-	if len(e.Claims) != 2 || e.Claims[0].Ticket != planner || e.Claims[1].Ticket != planner {
+	if len(e.Claims) != 2 || e.Claims[1].Ticket != "ITSM-1234" || e.Claims[1].TicketURL != planner {
 		t.Fatalf("session should share the ticket: %+v", e.Claims)
 	}
 	// Edit: only the holder (or an admin) can change it, for the whole session.
-	if _, err := svc.UpdateSessionTicket(ctx, "budi", "dev-001", "andi", "MIN-1", false); code(err) != "forbidden" {
+	if _, err := svc.UpdateSessionTicket(ctx, "budi", "dev-001", "andi", "MIN-1", "", false); code(err) != "forbidden" {
 		t.Fatalf("other user: %v", err)
 	}
-	out, err := svc.UpdateSessionTicket(ctx, "andi", "dev-001", "", "MIN-42", false)
-	if err != nil || len(out) != 2 || out[1].Ticket != "MIN-42" {
+	out, err := svc.UpdateSessionTicket(ctx, "andi", "dev-001", "", "ITSM-42", "", false)
+	if err != nil || len(out) != 2 || out[1].Ticket != "ITSM-42" || out[1].TicketURL != "" {
 		t.Fatalf("update: %+v %v", out, err)
+	}
+	// A link pasted in the code field moves to the link, and a code in it is picked up.
+	out, err = svc.UpdateSessionTicket(ctx, "andi", "dev-001", "", "https://itsm.example/browse/ITSM-77", "", false)
+	if err != nil || out[0].Ticket != "ITSM-77" || out[0].TicketURL != "https://itsm.example/browse/ITSM-77" {
+		t.Fatalf("link in code field: %+v %v", out, err)
 	}
 	// A CI auto-claim outside a session has no ticket; its holder adds one afterwards.
 	c2, err := svc.CICheck(ctx, patok.CICheckInput{Env: "dev-002", User: "budi", Ref: "feat/y", Project: cart.Project},
@@ -900,15 +909,20 @@ func TestTicket(t *testing.T) {
 	if err != nil || c2.Claim.Ticket != "" {
 		t.Fatalf("ci claim: %+v %v", c2, err)
 	}
-	if out, err := svc.UpdateSessionTicket(ctx, "budi", "dev-002", "", planner, false); err != nil || out[0].Ticket != planner {
+	if out, err := svc.UpdateSessionTicket(ctx, "budi", "dev-002", "", "ITSM-9", "", false); err != nil || out[0].Ticket != "ITSM-9" {
 		t.Fatalf("holder adds ticket later: %+v %v", out, err)
 	}
 
-	if !patok.IsPlannerURL(planner) || !patok.IsPlannerURL("https://tasks.office.com/t/Home/Task/abc") ||
-		patok.IsPlannerURL("https://jira.example/browse/MIN-1") {
+	if !patok.IsPlannerURL(planner) || patok.IsPlannerURL("https://jira.example/browse/MIN-1") {
 		t.Fatal("IsPlannerURL")
 	}
-	if l, u := patok.TicketLabel("MIN-42"); l != "MIN-42" || u != "" {
-		t.Fatal("plain id label")
+	if l := patok.TicketLabel("", planner); l != "Task Planner" {
+		t.Fatalf("label without code: %q", l)
+	}
+	if h := patok.TicketHref("ITSM-1", "", "https://itsm.example/browse/{code}"); h != "https://itsm.example/browse/ITSM-1" {
+		t.Fatalf("href from template: %q", h)
+	}
+	if h := patok.TicketHref("ITSM-1", planner, "https://itsm.example/browse/{code}"); h != planner {
+		t.Fatalf("own link wins: %q", h)
 	}
 }
