@@ -30,7 +30,6 @@
 #   PATOK_FORCE=true          admin override (user must be in the API's ADMIN_USERS); always announced in Teams
 #   PATOK_ANNOTATE_NS=true    also write owner/branch/sha annotations onto the Kubernetes namespace (needs kubectl)
 #   PATOK_NAMESPACE           namespace to annotate, defaults to $TARGET_ENV
-#   PATOK_TICKET              Planner task link (or ticket id) attached to the auto-claim; set it at "Run pipeline"
 #
 # Already have your own before_script/after_script? Use the pieces directly:
 #   before_script:
@@ -58,10 +57,10 @@
       _patok_status=$(curl -sS -o "$CI_PROJECT_DIR/.patok-check.json" -w '%{http_code}' --max-time 20 \
         -H "Authorization: Bearer $PATOK_TOKEN" -H 'Content-Type: application/json' \
         -X POST "$PATOK_URL/ci/check" \
-        -d "$(printf '{"env":"%s","user":"%s","ref":"%s","sha":"%s","project":"%s","pipelineUrl":"%s","force":%s,"ticket":"%s"}' \
+        -d "$(printf '{"env":"%s","user":"%s","ref":"%s","sha":"%s","project":"%s","pipelineUrl":"%s","force":%s}' \
              "$(_patok_esc "$TARGET_ENV")" "$(_patok_esc "$GITLAB_USER_LOGIN")" \
              "$(_patok_esc "$CI_COMMIT_REF_NAME")" "$CI_COMMIT_SHA" \
-             "$(_patok_esc "$CI_PROJECT_PATH")" "$CI_PIPELINE_URL" "$_patok_force" "$(_patok_esc "${PATOK_TICKET:-}")")") || _patok_status=000
+             "$(_patok_esc "$CI_PROJECT_PATH")" "$CI_PIPELINE_URL" "$_patok_force")") || _patok_status=000
       _patok_msg=$(sed -n 's/.*"message":"\([^"]*\)".*/\1/p' "$CI_PROJECT_DIR/.patok-check.json" 2>/dev/null)
       if [ "$_patok_status" = "200" ]; then
         echo "✅ patok: ${_patok_msg:-allowed}"

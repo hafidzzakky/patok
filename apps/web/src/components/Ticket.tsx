@@ -71,8 +71,24 @@ export function TicketLink({ ticket, className = '' }: { ticket: string; classNa
 }
 
 /** The ticket of holder's session with an inline editor for the holder/admin. */
-export function TicketField({ env, holder, ticket, canEdit }: { env: string; holder: string; ticket: string; canEdit: boolean }) {
-  const [editing, setEditing] = useState(false)
+export function TicketField({
+  env,
+  holder,
+  ticket,
+  canEdit,
+  onEditing,
+}: {
+  env: string
+  holder: string
+  ticket: string
+  canEdit: boolean
+  onEditing?: (editing: boolean) => void
+}) {
+  const [editing, setEditingState] = useState(false)
+  const setEditing = (v: boolean) => {
+    setEditingState(v)
+    onEditing?.(v)
+  }
   const [value, setValue] = useState(ticket)
   const save = useSessionTicket()
   const toast = useToast()
@@ -98,21 +114,21 @@ export function TicketField({ env, holder, ticket, canEdit }: { env: string; hol
 
   if (editing) {
     return (
-      <form onSubmit={submit} className="w-full max-w-md space-y-1">
-        <div className="join w-full">
+      <form onSubmit={submit} className="w-full max-w-md space-y-1" onClick={(e) => e.stopPropagation()}>
+        <div className="flex flex-wrap gap-1.5">
           <input
             ref={input}
-            className={`input input-sm join-item w-full ${err ? 'input-error' : ''}`}
+            className={`input input-sm w-full ${err ? 'input-error' : ''}`}
             value={value}
             onChange={(e) => setValue(e.target.value)}
             onKeyDown={(e) => e.key === 'Escape' && (e.stopPropagation(), setEditing(false))}
             placeholder="Link task Planner atau MIN-123"
             aria-label="Tiket"
           />
-          <button className="btn btn-sm btn-primary join-item" disabled={!!err || save.isPending}>
+          <button className="btn btn-sm btn-primary" disabled={!!err || save.isPending}>
             Simpan
           </button>
-          <button type="button" className="btn btn-sm join-item" onClick={() => setEditing(false)}>
+          <button type="button" className="btn btn-sm" onClick={() => setEditing(false)}>
             Batal
           </button>
         </div>

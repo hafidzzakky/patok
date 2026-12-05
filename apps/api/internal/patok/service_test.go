@@ -894,11 +894,14 @@ func TestTicket(t *testing.T) {
 	if err != nil || len(out) != 2 || out[1].Ticket != "MIN-42" {
 		t.Fatalf("update: %+v %v", out, err)
 	}
-	// CI can attach a ticket to a new claim.
-	c2, err := svc.CICheck(ctx, patok.CICheckInput{Env: "dev-002", User: "budi", Ref: "feat/y", Project: cart.Project, Ticket: planner},
+	// A CI auto-claim outside a session has no ticket; its holder adds one afterwards.
+	c2, err := svc.CICheck(ctx, patok.CICheckInput{Env: "dev-002", User: "budi", Ref: "feat/y", Project: cart.Project},
 		func(string) bool { return false })
-	if err != nil || c2.Claim.Ticket != planner {
-		t.Fatalf("ci ticket: %+v %v", c2, err)
+	if err != nil || c2.Claim.Ticket != "" {
+		t.Fatalf("ci claim: %+v %v", c2, err)
+	}
+	if out, err := svc.UpdateSessionTicket(ctx, "budi", "dev-002", "", planner, false); err != nil || out[0].Ticket != planner {
+		t.Fatalf("holder adds ticket later: %+v %v", out, err)
 	}
 
 	if !patok.IsPlannerURL(planner) || !patok.IsPlannerURL("https://tasks.office.com/t/Home/Task/abc") ||

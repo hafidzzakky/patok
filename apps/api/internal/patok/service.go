@@ -1059,7 +1059,6 @@ type CICheckInput struct {
 	Project     string `json:"project"`
 	PipelineURL string `json:"pipelineUrl"`
 	Force       bool   `json:"force"`
-	Ticket      string `json:"ticket"` // optional, from $PATOK_TICKET
 }
 
 type CICheckResult struct {
@@ -1124,7 +1123,7 @@ func (s *Service) CICheck(ctx context.Context, in CICheckInput, isAdmin func(str
 	}
 
 	claim, err := s.Claim(ctx, in.User, env.Name, ClaimInput{ServiceID: serviceID, WholeEnv: service == nil,
-		Branch: in.Ref, Purpose: "auto-claim dari pipeline", Source: "ci", Ticket: in.Ticket})
+		Branch: in.Ref, Purpose: "auto-claim dari pipeline", Source: "ci"})
 	if err != nil {
 		return nil, err
 	}

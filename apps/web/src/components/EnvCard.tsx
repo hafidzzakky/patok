@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { useExtend, useRelease, useSessionExtend, useSessionRelease } from '../api/queries'
 import type { Environment, User } from '../api/types'
@@ -8,7 +8,7 @@ import { Topo, Watermark } from './CardOrnaments'
 import { useChanged } from '../lib/motion'
 import { AlertIcon, BranchIcon, ClockIcon, ExternalIcon, LockIcon, PlusIcon, RocketIcon, ServerIcon, TicketIcon, UnlockIcon, UsersIcon } from './icons'
 import { QueueButton } from './QueueButton'
-import { TicketLink, ticketInfo } from './Ticket'
+import { TicketField, ticketInfo } from './Ticket'
 import {
   canDeploy,
   dirtyServices,
@@ -50,6 +50,9 @@ export function EnvCard({ env, me, now, onClaim }: Props) {
   const claim = wholeClaim(env)
   const services = serviceClaims(env)
   const held = sessions(services)
+  // My own session here: I can add or change its ticket right from the card.
+  const myHeld = held.find((x) => x.username.toLowerCase() === me.username.toLowerCase())
+  const [editingTicket, setEditingTicket] = useState(false)
   const mySession = held.find((x) => x.username.toLowerCase() === me.username.toLowerCase())
   const sExtend = useSessionExtend()
   const sRelease = useSessionRelease()
@@ -154,9 +157,9 @@ export function EnvCard({ env, me, now, onClaim }: Props) {
                   <Truncate text={`@${claim.members.join(', @')}`} className="text-base-content/80" />
                 </Row>
               )}
-              {claim.ticket && (
+              {(claim.ticket || mine) && (
                 <div className="flex min-w-0">
-                  <TicketLink ticket={claim.ticket} />
+                  <TicketField env={env.name} holder={claim.username} ticket={claim.ticket} canEdit={mine} />
                 </div>
               )}
               {claim.purpose && (
@@ -179,7 +182,7 @@ export function EnvCard({ env, me, now, onClaim }: Props) {
                         className="text-xs text-base-content/55"
                       />
                     </div>
-                    {x.ticket && <SessionTicket ticket={x.ticket} />}
+                    {x.ticket && x !== myHeld && <SessionTicket ticket={x.ticket} />}
                     <span
                       className={`tabular shrink-0 text-xs ${sessionExpiring(x, now) ? 'font-medium text-warning' : 'text-base-content/55'}`}
                       title={x.expiresAt ? `s/d ${clock(x.expiresAt)}` : 'tanpa batas waktu'}
@@ -189,6 +192,12 @@ export function EnvCard({ env, me, now, onClaim }: Props) {
                   </li>
                 ))}
               </ul>
+              {myHeld && (
+                <div className="flex min-w-0 items-center gap-1.5 text-xs text-base-content/55">
+                  {!editingTicket && <span className="shrink-0">Tiketmu:</span>}
+                  <TicketField env={env.name} holder={myHeld.username} ticket={myHeld.ticket} canEdit onEditing={setEditingTicket} />
+                </div>
+              )}
               {held.length > 3 && (
                 <Link to={`/env/${env.name}`} className="text-xs text-primary hover:underline">
                   +{held.length - 3} orang lainnya

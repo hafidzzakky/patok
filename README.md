@@ -113,7 +113,7 @@ Hal yang perlu diketahui:
 - **Pemegang** bisa menambah waktu, mengubah anggota tim, dan melepas. **Anggota tim** hanya boleh deploy. **Admin** bisa menambah waktu dan melepas paksa claim siapa pun.
 - Claim tanpa batas waktu hanya berakhir kalau dilepas manual oleh pemegang atau admin.
 - **Dilepas otomatis saat MR di-merge**: kalau webhook GitLab dipasang (lihat [Memasang di GitLab](#memasang-di-gitlab-self-hosted)), claim service yang branch-nya sama dengan source branch MR yang baru di-merge langsung dilepas (alasan "MR di-merge" di riwayat), tanpa menunggu habis waktu.
-- **Tiket**: saat claim, tempel link task **Microsoft Planner** (di Planner: buka task → `⋯` → *Salin link ke tugas*), link lain (Jira, dll.), atau ID singkat seperti `MIN-123`. Tiket tampil di kartu, detail env, dan riwayat; bisa dicari di dashboard. Notifikasi Teams memuat tiketnya plus tombol **Buka task Planner**. Satu tiket per sesi: claim service berikutnya (termasuk auto-claim CI) ikut tiket sesi itu, dan pemegang atau admin bisa mengubahnya di detail env. Dari pipeline, isi variable `PATOK_TICKET` saat *Run pipeline*.
+- **Tiket**: saat claim, tempel link task **Microsoft Planner** (di Planner: buka task → `⋯` → *Salin link ke tugas*), link lain (Jira, dll.), atau ID singkat seperti `MIN-123`. Tiket tampil di kartu, detail env, dan riwayat; bisa dicari di dashboard. Notifikasi Teams memuat tiketnya plus tombol **Buka task Planner**. Satu tiket per sesi: claim service berikutnya (termasuk auto-claim CI) ikut tiket sesi itu, dan pemegang atau admin bisa mengubahnya. Claim tanpa tiket (mis. auto-claim dari pipeline) bisa dilengkapi belakangan oleh pemegangnya lewat tombol **+ Tiket** di kartu dashboard atau di detail env.
 - **Tipe service (BE/FE)**: ditebak dari path GitLab (`.../backend/...`, `-svc`, `-api` → BE; `.../frontend/...`, `-web`, `-portal` → FE), dan bisa diubah admin. Hanya untuk tampilan: dialog claim mengelompokkan service per tipe.
 
 #### Antrean
@@ -334,7 +334,7 @@ Lalu buka **http://localhost:5173** dan masuk dengan username apa saja, misalnya
 | Perintah | Kegunaan |
 |---|---|
 | `make dev-oauth` | Seperti `make dev`, tapi login lewat tombol **Masuk dengan GitLab** yang asli, terhubung ke GitLab tiruan di :9999 (pilih username di halamannya). GitLab tiruan juga melayani pencarian user, branch, dan avatar. Cocok untuk mencoba alur OAuth dan pencarian. |
-| `make deploy ENV=dev-003 AS=andi` | Simulasi job deploy GitLab: cek ke Patok, "deploy", lalu catat hasilnya, sama seperti `ci/patok.yml`. Project (= service) diatur dengan `PROJECT=minerva/backend/cart-svc`. Tiket dikirim dengan `TICKET=<link Planner>`. Tambahkan `ARGS=--fail` untuk deploy gagal, atau `ARGS=--force` untuk force deploy (harus admin, mis. `AS=lead`). |
+| `make deploy ENV=dev-003 AS=andi` | Simulasi job deploy GitLab: cek ke Patok, "deploy", lalu catat hasilnya, sama seperti `ci/patok.yml`. Project (= service) diatur dengan `PROJECT=minerva/backend/cart-svc`. Tambahkan `ARGS=--fail` untuk deploy gagal, atau `ARGS=--force` untuk force deploy (harus admin, mis. `AS=lead`). |
 | `make merge BRANCH=feat/x PROJECT=minerva/backend/cart-svc` | Simulasi webhook GitLab "MR di-merge": claim service dengan branch itu langsung dilepas dan orang di antrean dikabari. `AS=lead` mengatur siapa yang merge. |
 | `make reset-db` | Hapus semua data lokal lalu isi ulang data contoh. |
 | `make seed` | Isi data contoh saja (kalau database kosong). |
@@ -429,7 +429,6 @@ deploy:dev:
   when: manual
   variables:
     TARGET_ENV: dev-003            # bisa diganti saat "Run pipeline"
-    PATOK_TICKET: ""               # opsional: link task Planner, isi saat "Run pipeline"
   script:
     - helm upgrade --install my-app ./chart -n "$TARGET_ENV"
 ```
