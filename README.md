@@ -192,7 +192,7 @@ Sweeper aman dijalankan di beberapa replica sekaligus, karena setiap claim hanya
 
 ### 5. Notifikasi MS Teams
 
-Setiap group bisa punya webhook Teams sendiri (diatur di halaman Admin). Kalau tidak ada, dipakai `TEAMS_WEBHOOK_URL`. Kalau keduanya kosong, notifikasi tidak dikirim.
+Setiap group bisa punya webhook Teams sendiri (diatur di halaman Admin). Kalau tidak ada, dipakai `TEAMS_WEBHOOK_URL`. Kalau keduanya kosong, notifikasi tidak dikirim. Cara memasangnya: [Tutorial: mengaktifkan notifikasi Teams](#tutorial-mengaktifkan-notifikasi-teams).
 
 | Kejadian | Kapan | Isi kartu |
 |---|---|---|
@@ -512,10 +512,51 @@ Untuk mencoba alurnya di laptop tanpa GitLab, pakai `make deploy ENV=dev-005 AS=
 
 ## Notifikasi MS Teams
 
-Office 365 Connector (Incoming Webhook lama) sudah dipensiunkan Microsoft. Gunakan **Workflows**:
-di channel Teams → `…` → **Workflows** → *"Post to a channel when a webhook request is received"*, lalu salin URL-nya ke `TEAMS_WEBHOOK_URL` atau ke group terkait di halaman Admin.
+### Tutorial: mengaktifkan notifikasi Teams
 
-Event yang dikirim: claim, release, claim habis, pengingat hampir habis, pengingat harian claim tanpa batas, deploy (sukses/gagal), force deploy, giliran antrean, claim yang diserahkan, dan claim yang dilepas karena MR di-merge.
+Patok mengirim kartu ke channel Teams lewat **Workflows**. Konektor *Incoming Webhook* (Office 365 Connector) yang lama sudah dipensiunkan Microsoft, jadi jangan dipakai.
+
+**1. Buat webhook di channel Teams**
+
+1. Buka channel tujuan (mis. `#minerva-dev`), klik **`⋯`** di samping nama channel → **Workflows**.
+2. Pilih template **"Post to a channel when a webhook request is received"** (di beberapa versi Teams: *"Send webhook alerts to a channel"*).
+3. Beri nama (mis. `Patok`), pastikan Team dan channel-nya benar, lalu **Add workflow**.
+4. **Salin URL** yang muncul (panjang, berawalan `https://...logic.azure.com/...` atau `https://...powerplatform.com/...`).
+
+> URL itu berisi kunci rahasia. Jangan disebar atau di-commit ke repo; simpan di halaman Admin atau di secret server.
+
+**2. Pasang URL-nya di Patok** (salah satu, atau keduanya)
+
+| Cara | Langkah | Dipakai untuk |
+|---|---|---|
+| **Per group** (disarankan) | Login sebagai admin → **Admin** → edit group (Minerva / EVA) → tempel URL di kolom webhook Teams → simpan. Panel group menampilkan status webhook terpasang. | Group itu saja; Minerva dan EVA bisa ke channel berbeda |
+| **Default** | Isi `TEAMS_WEBHOOK_URL=<url>` di environment server, lalu restart Patok | Group yang tidak punya webhook sendiri |
+
+Kalau keduanya kosong, notifikasi tidak dikirim.
+
+**3. Cek konfigurasi server**
+
+- `PUBLIC_URL` berisi alamat Patok yang bisa dibuka tim (mis. `https://patok.kantor`); link di kartu Teams memakai alamat ini.
+- `TZ=Asia/Jakarta` supaya jam di pesan sesuai WIB.
+- Server Patok harus bisa keluar ke internet, ke host webhook tadi. Kalau server di jaringan internal dengan proxy/firewall, minta tim infra membuka akses keluar ke host tersebut.
+
+**4. Coba**
+
+Claim sebuah env dari web. Dalam beberapa detik kartu *"🔒 dev-001 di-claim oleh @kamu"* muncul di channel. Kalau tidak muncul, cek log server Patok:
+
+| Log | Artinya | Solusi |
+|---|---|---|
+| `teams: post failed` | Server tidak bisa menghubungi webhook | Periksa jaringan/proxy keluar dari server |
+| `teams: non-2xx status=...` | URL salah, atau workflow dimatikan/dihapus | Buat ulang workflow dan pasang URL barunya |
+| Tidak ada log Teams sama sekali | Webhook group dan `TEAMS_WEBHOOK_URL` kosong | Pasang URL (langkah 2) |
+
+Untuk mencoba di laptop tanpa Teams, isi `TEAMS_WEBHOOK_URL=log`: pesan ditulis ke log server, mis. `teams (dev log): 🔒 dev-003 di-claim oleh @andi`.
+
+### Yang dikirim
+
+Claim, lepas, claim habis, pengingat 30 menit sebelum habis, pengingat harian claim tanpa batas, deploy (sukses/gagal), force deploy, giliran antrean, claim yang diserahkan, dan claim yang dilepas karena MR di-merge. Rinciannya ada di [Notifikasi MS Teams](#5-notifikasi-ms-teams) pada alur kerja.
+
+> `@username` di kartu adalah teks biasa, bukan mention Teams: orangnya tidak mendapat ping pribadi, hanya pesan di channel.
 
 ## API
 
