@@ -70,6 +70,8 @@ export function sessions(claims: Claim[]): Session[] {
 /** What a claim covers: its service, or "Frontend" for an FE claim that names none. */
 export const claimName = (c: Claim) => c.service?.name ?? (c.lane === 'fe' ? 'Frontend' : '—')
 export const isFE = (c: Claim) => !c.wholeEnv && (c.lane === 'fe' || c.service?.kind === 'fe')
+/** The claim's lane for its BE/FE chip; nothing for a whole-env claim. */
+export const laneOf = (c: Claim): 'be' | 'fe' | undefined => (c.wholeEnv ? undefined : isFE(c) ? 'fe' : 'be')
 
 /** The claim holding the env's frontend lane (FE is one per env), if any. */
 export const feClaim = (env: Environment) =>

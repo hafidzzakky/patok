@@ -41,7 +41,7 @@ import {
   claimName,
   envStatus,
   holds,
-  isFE,
+  laneOf,
   scopeName,
   serviceClaims,
   sessionCanDeploy,
@@ -304,7 +304,7 @@ function SessionRow({ env, session: x, me, now }: { env: Environment; session: S
                 className="flex max-w-full items-center gap-1 rounded-full border border-base-content/10 bg-base-100 py-0.5 pr-1 pl-2.5 text-[13px]"
               >
                 <Truncate text={claimName(c)} className="font-medium" />
-                {isFE(c) && <KindBadge kind="fe" />}
+                <KindBadge kind={laneOf(c)} />
                 {manage && several ? (
                   <button
                     className="grid size-5 shrink-0 place-items-center rounded-full text-base-content/40 hover:bg-error/10 hover:text-error"

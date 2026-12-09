@@ -1,5 +1,5 @@
-import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { Link } from 'react-router-dom'
+import { useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
 import { useExtend, useRelease, useSessionExtend, useSessionRelease } from '../api/queries'
 import type { Environment, User } from '../api/types'
 import { ago, clock, formatDuration, formatShort, remaining } from '../lib/time'
@@ -16,6 +16,7 @@ import {
   envStatus,
   holds,
   isFE,
+  laneOf,
   scopeName as scopeOf,
   serviceClaims,
   sessionCanDeploy,
@@ -67,6 +68,17 @@ export function EnvCard({ env, me, now, onClaim }: Props) {
     status === 'mine' && claim && !mine ? 'Timmu' : status === 'mine' && !claim ? 'Service-mu' : undefined
   const deploy = env.lastDeployment
   const toast = useToast()
+  const navigate = useNavigate()
+  // The whole card opens the env's detail page, except clicks on its own controls (buttons, links,
+  // the ticket editor), clicks from portals rendered inside it, and drags that select text.
+  const openDetail = (e: MouseEvent<HTMLElement>) => {
+    const t = e.target as HTMLElement
+    if (!e.currentTarget.contains(t)) return
+    if (t.closest('a, button, input, textarea, select, label, summary, [role="button"], [contenteditable]')) return
+    if (window.getSelection()?.toString()) return
+    if (e.metaKey || e.ctrlKey || e.button === 1) window.open(`/env/${env.name}`, '_blank')
+    else navigate(`/env/${env.name}`)
+  }
   // Flash once when the holders change (claimed, released, or a teammate's change arriving by refetch).
   const flash = useChanged(`${env.claims.map((c) => c.id).join(',') || 'free'}:${env.active}`)
   const scopeName = claim ? claim.service ? `${env.name} (${claim.service.name})` : env.name : env.name
@@ -94,7 +106,8 @@ export function EnvCard({ env, me, now, onClaim }: Props) {
     <article
       ref={cardRef}
       data-status={status}
-      className={`surface env-card card-lift card h-full min-w-0 ${status === 'inactive' ? 'opacity-60' : ''} ${
+      onClick={openDetail}
+      className={`surface env-card card-lift card h-full min-w-0 cursor-pointer ${status === 'inactive' ? 'opacity-60' : ''} ${
         flash ? 'state-flash' : ''
       }`}
       style={{ '--flash': STATUS[status].flash, '--tint': STATUS[status].flash } as CSSProperties}
@@ -180,6 +193,7 @@ export function EnvCard({ env, me, now, onClaim }: Props) {
                     <div className="min-w-0 flex-1">
                       <div className="flex min-w-0 items-center gap-1.5">
                         <Truncate text={x.names.join(', ')} className="font-medium" />
+                        {x.claims.some((c) => laneOf(c) === 'be') && <KindBadge kind="be" />}
                         {x.claims.some(isFE) && <KindBadge kind="fe" />}
                       </div>
                       <Truncate
