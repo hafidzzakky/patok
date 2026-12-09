@@ -19,7 +19,7 @@ type Teams struct {
 	DashboardURL string
 	// TicketURLTemplate links a ticket code without its own link (TICKET_URL_TEMPLATE).
 	TicketURLTemplate string
-	Client       *http.Client
+	Client            *http.Client
 }
 
 func NewTeams(dashboardURL, ticketURLTemplate string) *Teams {
@@ -110,7 +110,7 @@ func ticketLabel(ev patok.Event) string {
 		return ""
 	}
 	switch ev.Kind {
-	case patok.EventClaimed, patok.EventExpiring, patok.EventStillHeld, patok.EventMerged, patok.EventForced:
+	case patok.EventClaimed, patok.EventTransfer, patok.EventExpiring, patok.EventStillHeld, patok.EventMerged, patok.EventForced:
 		return patok.TicketLabel(ev.Claim.Ticket, ev.Claim.TicketURL)
 	}
 	return ""
@@ -169,6 +169,12 @@ func describeEvent(ev patok.Event) (title, color string, facts []map[string]stri
 			t = fmt.Sprintf("✅ %s dilepas paksa oleh @%s (sebelumnya @%s)", scope, ev.Actor, ev.Claim.Username)
 		}
 		return t, "Good", nil
+	case patok.EventTransfer:
+		t := fmt.Sprintf("🤝 @%s menyerahkan %s ke @%s", ev.From, scope, ev.Actor)
+		if ev.By != "" {
+			t = fmt.Sprintf("🤝 %s diserahkan dari @%s ke @%s oleh admin @%s", scope, ev.From, ev.Actor, ev.By)
+		}
+		return t, "Accent", []map[string]string{fact("Sampai", until())}
 	case patok.EventQueueTurn:
 		// Ref carries the scope the person waited for ("dev-003 (payment-svc)").
 		return fmt.Sprintf("🔔 @%s, %s sudah kosong dan kamu antrean pertama. Claim sekarang di Patok (giliranmu %d menit).",

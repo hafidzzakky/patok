@@ -60,9 +60,9 @@ func (q *QueueEntry) Scope() string {
 }
 
 type Claim struct {
-	ID            int64       `json:"id"`
-	Env           string      `json:"env"`
-	WholeEnv      bool        `json:"wholeEnv"` // true: locks the whole env; false: only Service
+	ID       int64  `json:"id"`
+	Env      string `json:"env"`
+	WholeEnv bool   `json:"wholeEnv"` // true: locks the whole env; false: only Service
 	// Lane: "be" (one claim per service), "fe" (one per env, Service optional) or "" (whole env).
 	Lane          string      `json:"lane"`
 	Service       *ServiceRef `json:"service"`
@@ -78,6 +78,10 @@ type Claim struct {
 	Indefinite    bool        `json:"indefinite"`
 	ReleasedAt    *time.Time  `json:"releasedAt,omitempty"`
 	ReleaseReason *string     `json:"releaseReason,omitempty"`
+	// Handover: who passed this claim on (TransferredFrom), or who it was passed to (TransferredTo,
+	// with ReleaseReason "transferred").
+	TransferredFrom string `json:"transferredFrom,omitempty"`
+	TransferredTo   string `json:"transferredTo,omitempty"`
 }
 
 type Deployment struct {

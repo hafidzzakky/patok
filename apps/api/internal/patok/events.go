@@ -10,8 +10,9 @@ const (
 	EventStillHeld EventKind = "still_held" // periodic reminder for claims without a time limit
 	EventDeployed  EventKind = "deployed"
 	EventForced    EventKind = "forced"
-	EventQueueTurn EventKind = "queue_turn" // a waited-for service/env is free; Actor is the one waiting
-	EventMerged    EventKind = "merged"     // claims released because their MR was merged
+	EventQueueTurn EventKind = "queue_turn"  // a waited-for service/env is free; Actor is the one waiting
+	EventMerged    EventKind = "merged"      // claims released because their MR was merged
+	EventTransfer  EventKind = "transferred" // claims handed over; Claims are the new ones, From the old holder
 )
 
 // Event is something worth telling the team channel about.
@@ -31,6 +32,10 @@ type Event struct {
 	// LinkURL/LinkTitle add a button to the Teams card (e.g. the merged MR).
 	LinkURL   string
 	LinkTitle string
+	// From is the previous holder of a handed-over claim (EventTransfer).
+	From string
+	// By is who did it, when not the person the event is about (an admin handing over a claim).
+	By string
 }
 
 // Scope is the env plus the service(s) the event is about.

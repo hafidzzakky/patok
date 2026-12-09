@@ -31,11 +31,13 @@ import {
   ServerIcon,
   LayersIcon,
   XIcon,
+  HandoffIcon,
 } from '../components/icons'
 import { KindBadge } from '../components/KindBadge'
 import { QueueButton } from '../components/QueueButton'
 import { TicketField, hasTicket, ticketInfo, ticketOf } from '../components/Ticket'
 import { Segmented } from '../components/Segmented'
+import { TransferDialog } from '../components/TransferDialog'
 import {
   canDeploy,
   claimName,
@@ -285,14 +287,15 @@ function SessionRow({ env, session: x, me, now }: { env: Environment; session: S
   const scope = scopeName(env.name, x.names)
   const error = extend.error ?? release.error ?? one.error
   const several = x.claims.length > 1
+  const [handing, setHanding] = useState(false)
   return (
     <li className="px-3.5 py-3">
       <div className="flex min-w-0 items-start gap-3">
         <Avatar username={x.username} ring={sessionCanDeploy(x, me.user) ? 'bg-primary' : 'bg-info'} />
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-baseline gap-2">
-            <Truncate text={`@${x.username}`} className="font-medium" />
-            <span className="shrink-0 text-xs text-base-content/50">
+            <Truncate text={`@${x.username}`} className="max-w-[70%] shrink-0 font-medium" />
+            <span className="min-w-0 truncate text-xs text-base-content/50">
               {several ? `${x.claims.length} service` : '1 service'}
               {x.source === 'ci' ? ' · via CI' : ''}
             </span>
@@ -344,7 +347,7 @@ function SessionRow({ env, session: x, me, now }: { env: Environment; session: S
         </span>
       </div>
       {manage && (
-        <div className="mt-2.5 flex gap-2 pl-[3.25rem]">
+        <div className="mt-2.5 flex flex-wrap gap-2 pl-[3.25rem]">
           {x.timed && (
             <button
               className="btn btn-sm h-8 border-base-300 bg-base-100 font-medium hover:border-base-content/30 hover:bg-base-200"
@@ -370,6 +373,14 @@ function SessionRow({ env, session: x, me, now }: { env: Environment; session: S
             {mine ? 'Lepas' : 'Lepas paksa'}
             {several ? ' semua' : ''}
           </button>
+          <button
+            className="btn btn-sm h-8 border-base-300 bg-base-100 font-medium hover:border-base-content/30 hover:bg-base-200"
+            onClick={() => setHanding(true)}
+            title="Serahkan ke orang lain tanpa jeda"
+          >
+            <HandoffIcon width={14} height={14} /> Serahkan
+          </button>
+          <TransferDialog env={env} session={x} open={handing} onClose={() => setHanding(false)} />
         </div>
       )}
       {error && <p className="mt-2 pl-[3.25rem] text-sm text-error">{error.message}</p>}
@@ -385,6 +396,7 @@ function HeroActions({ env, canManage, mine, onClaim, me }: { env: Environment; 
   const partial = !claim && env.claims.length > 0
   const error = extend.error ?? release.error
   const scopeName = claim?.service ? `${env.name} (${claim.service.name})` : env.name
+  const [handing, setHanding] = useState(false)
 
   return (
     <div className="space-y-2">
@@ -425,6 +437,18 @@ function HeroActions({ env, canManage, mine, onClaim, me }: { env: Environment; 
             {mine ? 'Lepas' : 'Lepas paksa'}
           </button>
         </div>
+      )}
+      {claim && canManage && (
+        <>
+          <button
+            className="btn h-11 w-full border-base-300 bg-base-100 font-medium hover:border-base-content/30 hover:bg-base-200"
+            onClick={() => setHanding(true)}
+          >
+            <HandoffIcon width={16} height={16} className="btn-nudge" />
+            Serahkan ke orang lain
+          </button>
+          <TransferDialog env={env} session={sessions([claim])[0]} open={handing} onClose={() => setHanding(false)} />
+        </>
       )}
       {claim && !canManage && !canDeploy(claim, me) && env.active && (
         <QueueButton
@@ -708,8 +732,25 @@ function claimEvents(c: Claim): Event[] {
   const planned =
     c.expiresAt === null ? 'tanpa batas' : formatDuration((new Date(c.expiresAt).getTime() - new Date(c.startedAt).getTime()) / 60_000)
   const detail = [c.branch, ticketInfo(ticketOf(c)).label, c.purpose, c.members.length ? `tim: @${c.members.join(', @')}` : ''].filter(Boolean).join(' · ')
+  const what = c.wholeEnv ? 'seluruh env' : claimName(c)
   const out: Event[] = [
-    {
+    c.transferredFrom ? {
+      // A handover: one entry on the new claim (the closed one adds none).
+      key: `c${c.id}`,
+      at: c.startedAt,
+      kind: 'claim',
+      tone: 'primary',
+      icon: <HandoffIcon width={16} height={16} />,
+      title: (
+        <>
+          <b className="font-medium">@{c.transferredFrom}</b> menyerahkan <b className="font-medium">{what}</b> ke{' '}
+          <b className="font-medium">@{c.username}</b>
+        </>
+      ),
+      titleText: `@${c.transferredFrom} menyerahkan ${what} ke @${c.username}`,
+      meta: <span className="font-mono">{detail || '—'}</span>,
+      metaText: detail,
+    } : {
       key: `c${c.id}`,
       at: c.startedAt,
       kind: 'claim',
@@ -727,7 +768,7 @@ function claimEvents(c: Claim): Event[] {
       metaText: detail,
     },
   ]
-  if (c.releasedAt) {
+  if (c.releasedAt && c.releaseReason !== 'transferred') {
     const reason = c.releaseReason
     out.push({
       key: `r${c.id}`,

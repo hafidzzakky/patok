@@ -135,6 +135,14 @@ export function useSessionRelease() {
   )
 }
 
+/** Hands holder's claims in env (all, or claimIds) to `to`; durationMinutes 0 keeps the time left. */
+export function useSessionTransfer() {
+  return useClaimMutation(
+    ({ name, ...body }: { name: string; holder: string; to: string; claimIds?: number[]; durationMinutes: number }) =>
+      post<Claim[]>(sessionUrl(name, 'transfer'), body),
+  )
+}
+
 export function useSessionMembers() {
   return useClaimMutation(({ name, holder, members }: { name: string; holder?: string; members: string[] }) =>
     put<Claim[]>(sessionUrl(name, 'members'), { holder, members }),

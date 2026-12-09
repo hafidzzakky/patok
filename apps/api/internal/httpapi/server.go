@@ -55,6 +55,7 @@ func New(svc *patok.Service, a *auth.Auth, gl *gitlab.Client, db *pgxpool.Pool, 
 	// A session is everything one person holds in an env (several services, usually).
 	api.Post("/environments/:name/session/extend", s.sessionExtend)
 	api.Post("/environments/:name/session/release", s.sessionRelease)
+	api.Post("/environments/:name/session/transfer", s.sessionTransfer)
 	api.Put("/environments/:name/session/members", s.sessionMembers)
 	api.Put("/environments/:name/session/ticket", s.sessionTicket)
 	api.Post("/environments/:name/queue", s.joinQueue)
@@ -280,6 +281,27 @@ func (s *Server) sessionRelease(c *fiber.Ctx) error {
 	}
 	u := auth.CurrentUser(c)
 	cl, err := s.svc.ReleaseSession(c.Context(), u.Username, c.Params("name"), b.Holder, u.IsAdmin)
+	if err != nil {
+		return err
+	}
+	return c.JSON(cl)
+}
+
+// sessionTransfer hands the holder's claims in env (all, or claimIds) to another person.
+func (s *Server) sessionTransfer(c *fiber.Ctx) error {
+	var b struct {
+		Holder          string  `json:"holder"`
+		To              string  `json:"to"`
+		ClaimIDs        []int64 `json:"claimIds"`
+		DurationMinutes int     `json:"durationMinutes"` // 0 = keep the remaining time
+	}
+	if err := c.BodyParser(&b); err != nil {
+		return bad("body tidak valid")
+	}
+	u := auth.CurrentUser(c)
+	cl, err := s.svc.TransferSession(c.Context(), u.Username, c.Params("name"), patok.TransferInput{
+		Holder: b.Holder, To: b.To, ClaimIDs: b.ClaimIDs, Duration: time.Duration(b.DurationMinutes) * time.Minute,
+	}, u.IsAdmin)
 	if err != nil {
 		return err
 	}

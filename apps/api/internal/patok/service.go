@@ -117,7 +117,8 @@ func scanEnv(r pgx.CollectableRow) (Environment, error) {
 
 const claimSelect = `
 SELECT c.id, e.name, c.whole_env, c.lane, sv.id, sv.name, sv.gitlab_project, sv.kind, c.username, c.branch, c.purpose, c.ticket, c.ticket_url,
-       c.source, c.members, c.started_at, c.expires_at, c.released_at, c.release_reason
+       c.source, c.members, c.started_at, c.expires_at, c.released_at, c.release_reason,
+       COALESCE(c.transferred_from, ''), COALESCE(c.transferred_to, '')
 FROM claims c
 JOIN environments e ON e.id = c.environment_id
 LEFT JOIN services sv ON sv.id = c.service_id`
@@ -127,7 +128,7 @@ func scanClaim(r pgx.CollectableRow) (Claim, error) {
 	var svID *int
 	var svName, svProject, svKind *string
 	err := r.Scan(&c.ID, &c.Env, &c.WholeEnv, &c.Lane, &svID, &svName, &svProject, &svKind, &c.Username, &c.Branch, &c.Purpose, &c.Ticket, &c.TicketURL,
-		&c.Source, &c.Members, &c.StartedAt, &c.ExpiresAt, &c.ReleasedAt, &c.ReleaseReason)
+		&c.Source, &c.Members, &c.StartedAt, &c.ExpiresAt, &c.ReleasedAt, &c.ReleaseReason, &c.TransferredFrom, &c.TransferredTo)
 	if svID != nil {
 		c.Service = &ServiceRef{ID: *svID, Name: *svName, Project: *svProject, Kind: *svKind}
 	}
@@ -494,13 +495,13 @@ type ClaimInput struct {
 	WholeEnv   bool
 	// Lane picks the rules for service claims: LaneBE (one claim per service) or LaneFE (one per
 	// env; ServiceID optional). Empty: taken from each service's kind (what CI uses).
-	Lane       string
-	Branch     string
-	Purpose    string
-	Ticket     string // ticket code (ITSM-1234); shared by the session
-	TicketURL  string // optional link to the ticket
-	Members    []string
-	Source     string // web | ci
+	Lane      string
+	Branch    string
+	Purpose   string
+	Ticket    string // ticket code (ITSM-1234); shared by the session
+	TicketURL string // optional link to the ticket
+	Members   []string
+	Source    string // web | ci
 }
 
 var usernameRe = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
@@ -780,12 +781,8 @@ func (s *Service) ClaimMany(ctx context.Context, actor, envName string, in Claim
 		// The per-person limit counts environments, not claims: several services in one env count once.
 		mine := session(open, actor)
 		if len(mine) == 0 {
-			var held int
-			if err := tx.QueryRow(ctx, `
-				SELECT count(DISTINCT c.environment_id) FROM claims c JOIN environments e ON e.id = c.environment_id
-				WHERE e.group_id = $1 AND lower(c.username) = lower($2) AND c.environment_id <> $4
-				  AND c.released_at IS NULL AND (c.expires_at IS NULL OR c.expires_at > $3)`,
-				env.GroupID, actor, now, env.ID).Scan(&held); err != nil {
+			held, err := s.envsHeld(ctx, tx, env, actor, now)
+			if err != nil {
 				return err
 			}
 			if held >= s.policy.MaxClaimsPerGroup {
@@ -878,6 +875,17 @@ func (s *Service) ClaimMany(ctx context.Context, actor, envName string, in Claim
 	}
 	s.emit(webhook, Event{Kind: EventClaimed, Env: envName, Actor: actor, Claim: &created[0], Claims: created})
 	return created, nil
+}
+
+// envsHeld counts the other envs of env's group that user holds something in (the per-person limit).
+func (s *Service) envsHeld(ctx context.Context, tx pgx.Tx, env *lockedEnv, user string, now time.Time) (int, error) {
+	var held int
+	err := tx.QueryRow(ctx, `
+		SELECT count(DISTINCT c.environment_id) FROM claims c JOIN environments e ON e.id = c.environment_id
+		WHERE e.group_id = $1 AND lower(c.username) = lower($2) AND c.environment_id <> $4
+		  AND c.released_at IS NULL AND (c.expires_at IS NULL OR c.expires_at > $3)`,
+		env.GroupID, user, now, env.ID).Scan(&held)
+	return held, err
 }
 
 // Extend pushes the expiry of a claim by d, capped at MaxClaim from now (holder or admin).

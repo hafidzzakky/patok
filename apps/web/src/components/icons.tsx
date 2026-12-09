@@ -185,3 +185,9 @@ export const LayersIcon = (p: P) => (
     <path d="m3 13 9 5 9-5" />
   </svg>
 )
+/** Two opposite arrows: hand a claim over to someone else. */
+export const HandoffIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M4 8h13M13 4l4 4-4 4M20 16H7M11 12l-4 4 4 4" />
+  </svg>
+)

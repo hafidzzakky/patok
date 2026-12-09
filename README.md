@@ -79,7 +79,8 @@ Bagian ini menjelaskan apa yang terjadi di balik layar, dari developer membuka d
    - Kalau token Patok tidak bisa dipasang di job deploy, cukup claim **manual** dari web seperti langkah 3; template CI hanya pelengkap.
    - Langsung deploy tanpa claim juga boleh: kalau service itu belum dipakai di env tersebut, pipeline **otomatis mematok** service itu untukmu.
 5. **Perlu lebih lama?** Klik **+1 jam** sebelum habis. Patok mengirim pengingat ke Teams 30 menit sebelumnya.
-6. **Sudah selesai?** Klik **Lepas**, supaya env langsung bisa dipakai orang lain. Kalau lupa, claim berdurasi dilepas otomatis saat waktunya habis.
+6. **Gantian dengan orang lain?** Di detail env, klik **Serahkan** dan pilih penerimanya (orang yang antre untuk claim-mu muncul paling atas). Claim langsung pindah tangan tanpa jeda, jadi Frontend atau service itu tidak bisa diserobot di antaranya.
+7. **Sudah selesai?** Klik **Lepas**, supaya env langsung bisa dipakai orang lain. Kalau lupa, claim berdurasi dilepas otomatis saat waktunya habis.
 
 ### 2. Siklus hidup claim
 
@@ -115,6 +116,7 @@ Hal yang perlu diketahui:
 - **Claim yang sudah lewat waktu dianggap selesai seketika**, walaupun sweeper (lihat nomor 4) belum sempat menutupnya. Dashboard dan pipeline sudah memperlakukan env itu sebagai kosong.
 - **Pemegang** bisa menambah waktu, mengubah anggota tim, dan melepas. **Anggota tim** hanya boleh deploy. **Admin** bisa menambah waktu dan melepas paksa claim siapa pun.
 - Claim tanpa batas waktu hanya berakhir kalau dilepas manual oleh pemegang atau admin.
+- **Serahkan claim**: pemegang (atau admin) bisa memindahkan seluruh sesinya, atau sebagian service saja, ke orang lain dalam satu langkah. Penerima mendapat sisa waktu atau durasi baru (1/2/4 jam); branch dikosongkan, tiket dan anggota tim ikut. Kalau penerima sudah memegang sesuatu di env itu, claim yang diterima bergabung ke sesinya. Batas env per orang tetap berlaku untuk penerima. Antrean tidak dikabari karena target tidak pernah kosong, dan entri antrean penerima untuk target itu tertutup sendiri. Riwayat dan Teams mencatat *"🤝 @gita menyerahkan dev-003 (web-portal) ke @hana"*.
 - **Dilepas otomatis saat MR di-merge**: kalau webhook GitLab dipasang (lihat [Memasang di GitLab](#memasang-di-gitlab-self-hosted)), claim service yang branch-nya sama dengan source branch MR yang baru di-merge langsung dilepas (alasan "MR di-merge" di riwayat), tanpa menunggu habis waktu.
 - **Tiket**: saat claim, isi **kode tiket** (mis. `ITSM-1234`) dan, kalau ada, link-nya (task Planner: `⋯` → *Salin link ke tugas*, atau halaman ITSM). Kode tampil di kartu, detail env, riwayat, dan notifikasi Teams, dan bisa diklik siapa saja untuk membuka tiketnya: ke link yang diisi, atau, kalau link kosong dan `TICKET_URL_TEMPLATE` diatur, ke halaman tiket yang dibentuk dari kodenya. Tiket bisa dicari di dashboard. Satu tiket per sesi: claim service berikutnya (termasuk auto-claim CI) ikut tiket sesi itu. Claim tanpa tiket (mis. auto-claim dari pipeline) bisa dilengkapi belakangan oleh pemegangnya lewat tombol **+ Tiket** di kartu dashboard atau di detail env; admin juga bisa mengubahnya di detail env.
 - **Tipe service (BE/FE)**: ditebak dari path GitLab (`.../backend/...`, `-svc`, `-api` → BE; `.../frontend/...`, `-web`, `-portal` → FE), dan bisa diubah admin. Service FE hanya bisa di-claim lewat pilihan **Frontend** (dan ikut aturan satu FE per env, termasuk auto-claim CI), service BE lewat **Backend**.
@@ -258,7 +260,7 @@ Semua data ada di PostgreSQL; migrasi dijalankan otomatis saat server start.
 | `environments` | Env dev, group-nya, namespace Kubernetes, URL aplikasi, aktif/nonaktif |
 | `services` | Project GitLab per group (`source` = `admin`, atau `ci` kalau terdaftar otomatis), `kind` = `be`/`fe`/`other` |
 | `queue` | Antrean per env/service/Frontend (`fe`): siapa, sejak kapan, kapan dikabari atau dibatalkan |
-| `claims` | Siapa memegang env apa (jalur `lane`: seluruh env, `be` per service, atau `fe` satu per env), branch, keperluan, tiket, anggota tim, mulai, habis (kosong = tanpa batas), kapan dan kenapa dilepas |
+| `claims` | Siapa memegang env apa (jalur `lane`: seluruh env, `be` per service, atau `fe` satu per env), branch, keperluan, tiket, anggota tim, mulai, habis (kosong = tanpa batas), kapan dan kenapa dilepas, dan dari/ke siapa claim diserahkan |
 | `users` | Profil GitLab yang pernah dilihat (nama, avatar) untuk avatar dan pencarian cadangan |
 | `gitlab_tokens` | Token OAuth GitLab per pengguna, terenkripsi |
 | `deployments` | Setiap deploy yang tercatat dari pipeline: siapa, project, ref, commit, status, force |
@@ -513,7 +515,7 @@ Untuk mencoba alurnya di laptop tanpa GitLab, pakai `make deploy ENV=dev-005 AS=
 Office 365 Connector (Incoming Webhook lama) sudah dipensiunkan Microsoft. Gunakan **Workflows**:
 di channel Teams → `…` → **Workflows** → *"Post to a channel when a webhook request is received"*, lalu salin URL-nya ke `TEAMS_WEBHOOK_URL` atau ke group terkait di halaman Admin.
 
-Event yang dikirim: claim, release, claim habis, pengingat hampir habis, pengingat harian claim tanpa batas, deploy (sukses/gagal), force deploy, giliran antrean, dan claim yang dilepas karena MR di-merge.
+Event yang dikirim: claim, release, claim habis, pengingat hampir habis, pengingat harian claim tanpa batas, deploy (sukses/gagal), force deploy, giliran antrean, claim yang diserahkan, dan claim yang dilepas karena MR di-merge.
 
 ## API
 
@@ -525,6 +527,7 @@ Event yang dikirim: claim, release, claim habis, pengingat hampir habis, penging
 | POST | `/api/environments/:name/claim` `{serviceIds: [1, 2], durationMinutes, branch}` (beberapa service, satu sesi) | session |
 | POST | `/api/environments/:name/claim` `{lane: "fe", serviceId?, durationMinutes, branch}` (Frontend, satu per env; `lane: "be"` untuk service BE) | session |
 | POST | `/api/environments/:name/session/extend` `{durationMinutes, holder?}` · `/session/release` `{holder?}` | session (pemilik/admin) |
+| POST | `/api/environments/:name/session/transfer` `{to, holder?, claimIds?, durationMinutes}` (0 = sisa waktu) | session (pemilik/admin) |
 | PUT | `/api/environments/:name/session/members` `{members, holder?}` · `/session/ticket` `{ticket, ticketUrl, holder?}` | session (pemilik/admin) |
 | POST | `/api/claims/:id/extend` `{durationMinutes}` · `/api/claims/:id/release` (satu claim saja) | session (pemilik/admin) |
 | PUT | `/api/claims/:id/members` `{members: ["budi"]}` | session (pemilik/admin) |

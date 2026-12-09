@@ -64,7 +64,7 @@ export interface Claim {
   ticket: string
   /** Optional link to the ticket (Planner task, ITSM page). */
   ticketUrl: string
-  source: 'web' | 'ci'
+  source: 'web' | 'ci' | 'transfer'
   /** Teammates who may also deploy while this claim is held. */
   members: string[]
   startedAt: string
@@ -72,7 +72,11 @@ export interface Claim {
   expiresAt: string | null
   indefinite: boolean
   releasedAt?: string
-  releaseReason?: 'released' | 'expired' | 'admin' | 'merged'
+  releaseReason?: 'released' | 'expired' | 'admin' | 'merged' | 'transferred'
+  /** Handover: who passed this claim on to its holder. */
+  transferredFrom?: string
+  /** Handover: who this (closed) claim was passed to. */
+  transferredTo?: string
 }
 
 export interface Deployment {
