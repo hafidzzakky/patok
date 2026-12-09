@@ -169,8 +169,8 @@ export function useUpdateMembers() {
 // ---------------------------------------------------------------- queue
 
 export function useJoinQueue() {
-  return useClaimMutation(({ name, serviceId, wholeEnv }: { name: string; serviceId?: number; wholeEnv?: boolean }) =>
-    post<QueueEntry>(`/api/environments/${encodeURIComponent(name)}/queue`, { serviceId, wholeEnv }),
+  return useClaimMutation(({ name, serviceId, wholeEnv, lane }: { name: string; serviceId?: number; wholeEnv?: boolean; lane?: 'fe' }) =>
+    post<QueueEntry>(`/api/environments/${encodeURIComponent(name)}/queue`, { serviceId, wholeEnv, lane }),
   )
 }
 

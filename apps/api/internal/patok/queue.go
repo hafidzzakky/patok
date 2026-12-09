@@ -16,7 +16,7 @@ import (
 const QueueTurn = 15 * time.Minute
 
 const queueSelect = `
-SELECT q.id, e.name, q.whole_env, sv.id, sv.name, sv.gitlab_project, sv.kind, q.username, q.created_at
+SELECT q.id, e.name, q.whole_env, q.fe, sv.id, sv.name, sv.gitlab_project, sv.kind, q.username, q.created_at
 FROM queue q
 JOIN environments e ON e.id = q.environment_id
 LEFT JOIN services sv ON sv.id = q.service_id`
@@ -25,19 +25,30 @@ func scanQueue(r pgx.CollectableRow) (QueueEntry, error) {
 	var q QueueEntry
 	var svID *int
 	var svName, svProject, svKind *string
-	err := r.Scan(&q.ID, &q.Env, &q.WholeEnv, &svID, &svName, &svProject, &svKind, &q.Username, &q.CreatedAt)
+	err := r.Scan(&q.ID, &q.Env, &q.WholeEnv, &q.FE, &svID, &svName, &svProject, &svKind, &q.Username, &q.CreatedAt)
 	if svID != nil {
 		q.Service = &ServiceRef{ID: *svID, Name: *svName, Project: *svProject, Kind: *svKind}
 	}
 	return q, err
 }
 
-// queueTarget identifies what an entry waits for: the whole env (0) or a service id.
-func (q *QueueEntry) target() int {
-	if q.WholeEnv || q.Service == nil {
+// targetKeySQL is the queue's target as one number: -1 = FE lane, 0 = whole env, else a service id.
+const targetKeySQL = `(CASE WHEN fe THEN -1 ELSE COALESCE(service_id, 0) END)`
+
+// key identifies what an entry waits for (see targetKeySQL).
+func (q *QueueEntry) key() int {
+	switch {
+	case q.FE:
+		return -1
+	case q.WholeEnv || q.Service == nil:
 		return 0
 	}
 	return q.Service.ID
+}
+
+func (q *QueueEntry) target() target {
+	k := q.key()
+	return target{whole: k == 0, fe: k == -1, serviceID: max(k, 0)}
 }
 
 func (s *Service) attachQueue(ctx context.Context, envs []Environment, ids []int) error {
@@ -54,7 +65,7 @@ func (s *Service) attachQueue(ctx context.Context, envs []Environment, ids []int
 	byEnv := map[string][]QueueEntry{}
 	pos := map[string]int{}
 	for _, q := range list {
-		k := fmt.Sprintf("%s/%d", q.Env, q.target())
+		k := fmt.Sprintf("%s/%d", q.Env, q.key())
 		pos[k]++
 		q.Position = pos[k]
 		byEnv[q.Env] = append(byEnv[q.Env], q)
@@ -68,13 +79,15 @@ func (s *Service) attachQueue(ctx context.Context, envs []Environment, ids []int
 	return nil
 }
 
-// JoinQueue puts actor in line for a service (or the whole env) that someone else holds now.
-func (s *Service) JoinQueue(ctx context.Context, actor, envName string, serviceID int, wholeEnv bool) (*QueueEntry, error) {
-	if !wholeEnv && serviceID == 0 {
-		return nil, errInvalid("pilih service yang ingin diantre, atau seluruh env")
+// JoinQueue puts actor in line for a service, the env's frontend (fe) or the whole env, which
+// someone else holds now.
+func (s *Service) JoinQueue(ctx context.Context, actor, envName string, serviceID int, wholeEnv, fe bool) (*QueueEntry, error) {
+	if !wholeEnv && !fe && serviceID == 0 {
+		return nil, errInvalid("pilih service yang ingin diantre, frontend, atau seluruh env")
 	}
-	if wholeEnv {
+	if wholeEnv || fe {
 		serviceID = 0
+		fe = fe && !wholeEnv
 	}
 	var entry *QueueEntry
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
@@ -96,17 +109,19 @@ func (s *Service) JoinQueue(ctx context.Context, actor, envName string, serviceI
 			if err != nil {
 				return err
 			}
-			svc = &sv
+			if sv.Kind == "fe" { // FE services share one lane: wait for the lane
+				fe, serviceID = true, 0
+			} else {
+				svc = &sv
+			}
 		}
 		open, err := s.openClaims(ctx, tx, env.ID, s.Now())
 		if err != nil {
 			return err
 		}
-		scope := env.Name
-		if svc != nil {
-			scope += " (" + svc.Name + ")"
-		}
-		held := conflict(open, wholeEnv, serviceID)
+		e := QueueEntry{Env: env.Name, WholeEnv: wholeEnv, FE: fe, Service: svc, Username: actor}
+		scope := e.Scope()
+		held := conflict(open, e.target())
 		if held == nil {
 			return &Error{Status: http.StatusConflict, Code: "free", Message: scope + " sedang kosong; langsung claim saja"}
 		}
@@ -117,10 +132,9 @@ func (s *Service) JoinQueue(ctx context.Context, actor, envName string, serviceI
 		if svc != nil {
 			sid = &svc.ID
 		}
-		e := QueueEntry{Env: env.Name, WholeEnv: wholeEnv, Service: svc, Username: actor}
 		err = tx.QueryRow(ctx, `
-			INSERT INTO queue (environment_id, service_id, whole_env, username, created_at)
-			VALUES ($1, $2, $3, $4, $5) RETURNING id, created_at`, env.ID, sid, wholeEnv, actor, s.Now()).
+			INSERT INTO queue (environment_id, service_id, whole_env, fe, username, created_at)
+			VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, created_at`, env.ID, sid, wholeEnv, fe, actor, s.Now()).
 			Scan(&e.ID, &e.CreatedAt)
 		if isUniqueViolation(err) {
 			return &Error{Status: http.StatusConflict, Code: "already_queued", Message: "kamu sudah ada di antrean " + scope}
@@ -129,9 +143,9 @@ func (s *Service) JoinQueue(ctx context.Context, actor, envName string, serviceI
 			return err
 		}
 		if err := tx.QueryRow(ctx, `
-			SELECT count(*) FROM queue WHERE environment_id = $1 AND COALESCE(service_id, 0) = $2
+			SELECT count(*) FROM queue WHERE environment_id = $1 AND `+targetKeySQL+` = $2
 			  AND notified_at IS NULL AND cancelled_at IS NULL AND (created_at, id) <= ($3, $4)`,
-			env.ID, serviceID, e.CreatedAt, e.ID).Scan(&e.Position); err != nil {
+			env.ID, e.key(), e.CreatedAt, e.ID).Scan(&e.Position); err != nil {
 			return err
 		}
 		entry = &e
@@ -160,11 +174,11 @@ func (s *Service) LeaveQueue(ctx context.Context, actor string, id int64, isAdmi
 }
 
 // cancelOwnQueue closes actor's entries for targets they just claimed.
-func cancelOwnQueue(ctx context.Context, tx pgx.Tx, envID int, actor string, wholeEnv bool, serviceIDs []int, now time.Time) error {
+func cancelOwnQueue(ctx context.Context, tx pgx.Tx, envID int, actor string, wholeEnv, fe bool, serviceIDs []int, now time.Time) error {
 	_, err := tx.Exec(ctx, `
 		UPDATE queue SET cancelled_at = $5
 		WHERE environment_id = $1 AND lower(username) = lower($2) AND notified_at IS NULL AND cancelled_at IS NULL
-		  AND ($3 OR service_id = ANY($4))`, envID, actor, wholeEnv, serviceIDs, now)
+		  AND ($3 OR service_id = ANY($4) OR ($6 AND fe))`, envID, actor, wholeEnv, serviceIDs, now, fe)
 	return err
 }
 
@@ -190,7 +204,7 @@ func (s *Service) ProcessQueue(ctx context.Context, envID int) error {
 		}
 		// Targets whose turn is still running: someone was told less than QueueTurn ago.
 		busy := map[int]bool{}
-		rows, err := tx.Query(ctx, `SELECT COALESCE(service_id, 0) FROM queue WHERE environment_id = $1 AND notified_at > $2`,
+		rows, err := tx.Query(ctx, `SELECT `+targetKeySQL+` FROM queue WHERE environment_id = $1 AND notified_at > $2`,
 			env.ID, now.Add(-QueueTurn))
 		if err != nil {
 			return err
@@ -213,11 +227,11 @@ func (s *Service) ProcessQueue(ctx context.Context, envID int) error {
 			return err
 		}
 		for _, q := range waiting {
-			t := q.target()
-			if busy[t] || conflict(open, t == 0, t) != nil {
+			k := q.key()
+			if busy[k] || conflict(open, q.target()) != nil {
 				continue
 			}
-			busy[t] = true // one person per target per turn
+			busy[k] = true // one person per target per turn
 			if _, err := tx.Exec(ctx, `UPDATE queue SET notified_at = $2 WHERE id = $1`, q.ID, now); err != nil {
 				return err
 			}

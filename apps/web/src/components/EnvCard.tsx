@@ -7,6 +7,7 @@ import { Avatar } from './Avatar'
 import { Topo, Watermark } from './CardOrnaments'
 import { useChanged } from '../lib/motion'
 import { AlertIcon, BranchIcon, ClockIcon, ExternalIcon, LockIcon, PlusIcon, RocketIcon, ServerIcon, UnlockIcon, UsersIcon } from './icons'
+import { KindBadge } from './KindBadge'
 import { QueueButton } from './QueueButton'
 import { TicketField, TicketLink, hasTicket, ticketOf } from './Ticket'
 import {
@@ -14,6 +15,7 @@ import {
   dirtyServices,
   envStatus,
   holds,
+  isFE,
   scopeName as scopeOf,
   serviceClaims,
   sessionCanDeploy,
@@ -176,7 +178,10 @@ export function EnvCard({ env, me, now, onClaim }: Props) {
                   <li key={x.username} className="flex min-w-0 items-center gap-2.5 text-sm">
                     <Avatar username={x.username} size="sm" ring={sessionCanDeploy(x, me) ? 'bg-primary' : undefined} />
                     <div className="min-w-0 flex-1">
-                      <Truncate text={x.names.join(', ')} className="font-medium" />
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <Truncate text={x.names.join(', ')} className="font-medium" />
+                        {x.claims.some(isFE) && <KindBadge kind="fe" />}
+                      </div>
                       <Truncate
                         text={`@${x.username}${x.branches.length ? ` · ${x.branches.join(', ')}` : ''}`}
                         className="text-xs text-base-content/55"

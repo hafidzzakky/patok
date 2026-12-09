@@ -55,7 +55,7 @@ export function sessions(claims: Claim[]): Session[] {
     return {
       username: cs[0].username,
       claims: cs,
-      names: cs.map((c) => (c.wholeEnv ? 'seluruh env' : c.service?.name ?? '—')),
+      names: cs.map((c) => (c.wholeEnv ? 'seluruh env' : claimName(c))),
       members: [...new Set(cs.flatMap((c) => c.members))],
       expiresAt,
       timed: timed.length > 0,
@@ -66,6 +66,14 @@ export function sessions(claims: Claim[]): Session[] {
     }
   })
 }
+
+/** What a claim covers: its service, or "Frontend" for an FE claim that names none. */
+export const claimName = (c: Claim) => c.service?.name ?? (c.lane === 'fe' ? 'Frontend' : '—')
+export const isFE = (c: Claim) => !c.wholeEnv && (c.lane === 'fe' || c.service?.kind === 'fe')
+
+/** The claim holding the env's frontend lane (FE is one per env), if any. */
+export const feClaim = (env: Environment) =>
+  env.claims.find(isFE)
 
 export const sessionExpiring = (s: Session, now: number) => !!s.expiresAt && remaining(s.expiresAt, now) <= EXPIRING_MINUTES
 export const sessionCanDeploy = (s: Session, me: User) => s.claims.some((c) => canDeploy(c, me))

@@ -3,12 +3,12 @@ import type { Environment, User } from '../api/types'
 import { ClockIcon } from './icons'
 import { useToast } from './Toast'
 
-/** The viewer's open queue entry for a service (or the whole env, serviceId undefined). */
-export function myEntry(env: Environment, me: User, serviceId?: number) {
+/** The viewer's open queue entry for a service, the frontend (fe), or the whole env. */
+export function myEntry(env: Environment, me: User, serviceId?: number, fe = false) {
   return (env.queue ?? []).find(
     (q) =>
       q.username.toLowerCase() === me.username.toLowerCase() &&
-      (serviceId ? q.service?.id === serviceId && !q.wholeEnv : q.wholeEnv),
+      (fe ? q.fe : serviceId ? q.service?.id === serviceId && !q.wholeEnv && !q.fe : q.wholeEnv),
   )
 }
 
@@ -20,19 +20,21 @@ export function QueueButton({
   env,
   me,
   serviceId,
+  fe = false,
   label,
   className = '',
 }: {
   env: Environment
   me: User
   serviceId?: number
+  fe?: boolean
   label: string
   className?: string
 }) {
   const join = useJoinQueue()
   const leave = useLeaveQueue()
   const toast = useToast()
-  const entry = myEntry(env, me, serviceId)
+  const entry = myEntry(env, me, serviceId, fe)
   const busy = join.isPending || leave.isPending
   return (
     <button
@@ -47,7 +49,7 @@ export function QueueButton({
           leave.mutate({ id: entry.id }, { onSuccess: () => toast(`Keluar dari antrean ${label}`, 'info') })
         } else {
           join.mutate(
-            { name: env.name, serviceId, wholeEnv: !serviceId },
+            fe ? { name: env.name, lane: 'fe' } : { name: env.name, serviceId, wholeEnv: !serviceId },
             {
               onSuccess: (q) => toast(`Kamu antrean #${q.position} untuk ${label}. Dikabari di Teams saat kosong.`),
               onError: (err) => toast(err.message, 'error'),

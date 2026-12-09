@@ -38,8 +38,10 @@ import { TicketField, hasTicket, ticketInfo, ticketOf } from '../components/Tick
 import { Segmented } from '../components/Segmented'
 import {
   canDeploy,
+  claimName,
   envStatus,
   holds,
+  isFE,
   scopeName,
   serviceClaims,
   sessionCanDeploy,
@@ -301,15 +303,16 @@ function SessionRow({ env, session: x, me, now }: { env: Environment; session: S
                 key={c.id}
                 className="flex max-w-full items-center gap-1 rounded-full border border-base-content/10 bg-base-100 py-0.5 pr-1 pl-2.5 text-[13px]"
               >
-                <Truncate text={c.service?.name ?? '—'} className="font-medium" />
+                <Truncate text={claimName(c)} className="font-medium" />
+                {isFE(c) && <KindBadge kind="fe" />}
                 {manage && several ? (
                   <button
                     className="grid size-5 shrink-0 place-items-center rounded-full text-base-content/40 hover:bg-error/10 hover:text-error"
-                    title={`Lepas ${c.service?.name} saja`}
-                    aria-label={`Lepas ${c.service?.name} saja`}
+                    title={`Lepas ${claimName(c)} saja`}
+                    aria-label={`Lepas ${claimName(c)} saja`}
                     disabled={one.isPending}
                     onClick={() => {
-                      const what = `${env.name} (${c.service?.name})`
+                      const what = `${env.name} (${claimName(c)})`
                       if (confirm(mine ? `Lepas ${what} saja?` : `Lepas paksa ${what} milik @${x.username}?`))
                         one.mutate({ id: c.id }, { onSuccess: () => toast(`${what} dilepas`) })
                     }}
@@ -714,12 +717,12 @@ function claimEvents(c: Claim): Event[] {
       icon: <LockIcon width={16} height={16} />,
       title: (
         <>
-          <b className="font-medium">@{c.username}</b> claim {c.wholeEnv ? 'seluruh env' : <b className="font-medium">{c.service?.name}</b>}{' '}
+          <b className="font-medium">@{c.username}</b> claim {c.wholeEnv ? 'seluruh env' : <b className="font-medium">{claimName(c)}</b>}{' '}
           {planned === 'tanpa batas' ? 'tanpa batas waktu' : `selama ${planned}`}
           {c.source === 'ci' && <span className="text-base-content/50"> · via CI</span>}
         </>
       ),
-      titleText: `@${c.username} claim ${c.wholeEnv ? 'seluruh env' : c.service?.name} ${planned}${c.source === 'ci' ? ' via CI' : ''}`,
+      titleText: `@${c.username} claim ${c.wholeEnv ? 'seluruh env' : claimName(c)} ${planned}${c.source === 'ci' ? ' via CI' : ''}`,
       meta: <span className="font-mono">{detail || '—'}</span>,
       metaText: detail,
     },
@@ -956,7 +959,7 @@ function QueuePanel({ env, me, now }: { env: Environment; me: Me; now: number })
               <div className="min-w-0 flex-1">
                 <Truncate text={`@${q.username}${own ? ' (kamu)' : ''}`} className="text-sm font-medium" />
                 <Truncate
-                  text={`${q.wholeEnv ? 'seluruh env' : q.service?.name} · sejak ${ago(q.createdAt, now)}`}
+                  text={`${q.wholeEnv ? 'seluruh env' : q.fe ? 'Frontend' : q.service?.name} · sejak ${ago(q.createdAt, now)}`}
                   className="text-xs text-base-content/55"
                 />
               </div>

@@ -67,7 +67,7 @@ func run() error {
 		return err
 	}
 	queue := func(user, env string, serviceID int) error {
-		_, err := svc.JoinQueue(ctx, user, env, serviceID, serviceID == 0)
+		_, err := svc.JoinQueue(ctx, user, env, serviceID, serviceID == 0, false)
 		return err
 	}
 	deploy := func(user, env, ref, project, status string) error {
@@ -121,6 +121,9 @@ func run() error {
 			Ticket: "ITSM-1188"}),
 		deploy("dimas", "dev-003", "fix/refund-timeout", "minerva/backend/payment-svc", "success"),
 		deploy("citra", "dev-003", "main", "minerva/frontend/web-portal", "success"),
+		// Frontend is one per env: gita holds dev-003's FE next to the BE claims.
+		claimMany("gita", "dev-003", patok.ClaimInput{Lane: patok.LaneFE, Duration: 3 * time.Hour,
+			Branch: "feat/checkout-ui", Ticket: "ITSM-1250"}),
 		// dev-002 is free, but payment-svc still runs someone's old feature branch.
 		deploy("andi", "dev-002", "main", "minerva/frontend/web-portal", "success"),
 		deploy("andi", "dev-002", "develop", "minerva/backend/cart-svc", "success"),
@@ -144,6 +147,6 @@ func run() error {
 		return err
 	}
 	fmt.Println("devseed: sample claims and deployments created")
-	fmt.Println("devseed: dev-002, dev-004, dev-005 and dev-eva-003..005 are free; dev-003 has two people on different services (dimas: two at once); dev-002 has a leftover feature branch; log in as any username, e.g. andi")
+	fmt.Println("devseed: dev-002, dev-004, dev-005 and dev-eva-003..005 are free; dev-003 has BE claims from two people (dimas: two at once) and gita on the frontend; dev-002 has a leftover feature branch; log in as any username, e.g. andi")
 	return nil
 }

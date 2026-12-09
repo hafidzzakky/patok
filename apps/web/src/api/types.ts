@@ -53,6 +53,8 @@ export interface Claim {
   env: string
   /** true: locks the whole env. false: only `service`, others can claim other services. */
   wholeEnv: boolean
+  /** 'be': one claim per service · 'fe': one per env (service optional) · '': whole env. */
+  lane: '' | 'be' | 'fe'
   /** The service the claim is about (for a whole-env claim: optional, where the branch lives). */
   service: ServiceRef | null
   username: string
@@ -108,6 +110,8 @@ export interface QueueEntry {
   id: number
   env: string
   wholeEnv: boolean
+  /** Waits for the env's frontend lane. */
+  fe: boolean
   service: ServiceRef | null
   username: string
   createdAt: string
@@ -138,6 +142,7 @@ export interface ClaimRequest {
   serviceId?: number
   /** Several services in one claim; they join the holder's session in the env. */
   serviceIds?: number[]
+  lane?: 'be' | 'fe'
   wholeEnv: boolean
   durationMinutes?: number
   indefinite?: boolean

@@ -724,24 +724,24 @@ func TestQueue(t *testing.T) {
 	pay, _ := svc.CreateService(ctx, "lead", patok.ServiceInput{Group: "minerva", Project: "minerva/backend/payment-svc"})
 	cart, _ := svc.CreateService(ctx, "lead", patok.ServiceInput{Group: "minerva", Project: "minerva/backend/cart-svc"})
 
-	if _, err := svc.JoinQueue(ctx, "budi", "dev-001", pay.ID, false); code(err) != "free" {
+	if _, err := svc.JoinQueue(ctx, "budi", "dev-001", pay.ID, false, false); code(err) != "free" {
 		t.Fatalf("queue for a free service: %v", err)
 	}
 	if _, err := svc.Claim(ctx, "andi", "dev-001", patok.ClaimInput{ServiceID: pay.ID, Duration: time.Hour, Members: []string{"hana"}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.JoinQueue(ctx, "hana", "dev-001", pay.ID, false); code(err) != "already_yours" {
+	if _, err := svc.JoinQueue(ctx, "hana", "dev-001", pay.ID, false, false); code(err) != "already_yours" {
 		t.Fatalf("member queues: %v", err)
 	}
-	b, err := svc.JoinQueue(ctx, "budi", "dev-001", pay.ID, false)
+	b, err := svc.JoinQueue(ctx, "budi", "dev-001", pay.ID, false, false)
 	if err != nil || b.Position != 1 {
 		t.Fatalf("budi joins: %+v %v", b, err)
 	}
-	if _, err := svc.JoinQueue(ctx, "budi", "dev-001", pay.ID, false); code(err) != "already_queued" {
+	if _, err := svc.JoinQueue(ctx, "budi", "dev-001", pay.ID, false, false); code(err) != "already_queued" {
 		t.Fatalf("double join: %v", err)
 	}
-	c, _ := svc.JoinQueue(ctx, "citra", "dev-001", pay.ID, false)
-	d, _ := svc.JoinQueue(ctx, "dimas", "dev-001", 0, true) // waits for the whole env
+	c, _ := svc.JoinQueue(ctx, "citra", "dev-001", pay.ID, false, false)
+	d, _ := svc.JoinQueue(ctx, "dimas", "dev-001", 0, true, false) // waits for the whole env
 	if c.Position != 2 || d.Position != 1 {
 		t.Fatalf("positions: citra %d, dimas %d", c.Position, d.Position)
 	}
@@ -822,7 +822,7 @@ func TestReleaseMerged(t *testing.T) {
 	must(svc.ClaimMany(ctx, "andi", "dev-001", patok.ClaimInput{ServiceIDs: []int{pay.ID, cart.ID}, Branch: "feat/refund", Indefinite: true, Purpose: "x"}))
 	must(svc.Claim(ctx, "andi", "dev-002", patok.ClaimInput{ServiceID: pay.ID, Branch: "feat/refund"}))
 	must(svc.Claim(ctx, "budi", "dev-003", patok.ClaimInput{ServiceID: pay.ID, Branch: "feat/other"}))
-	must(svc.JoinQueue(ctx, "citra", "dev-002", pay.ID, false))
+	must(svc.JoinQueue(ctx, "citra", "dev-002", pay.ID, false, false))
 
 	got, err := svc.ReleaseMerged(ctx, patok.MergeInput{Project: "minerva/backend/payment-svc", Branch: "feat/refund",
 		MergedBy: "lead", URL: "https://gitlab.example/mr/7", Ref: "!7"})
@@ -924,5 +924,99 @@ func TestTicket(t *testing.T) {
 	}
 	if h := patok.TicketHref("ITSM-1", planner, "https://itsm.example/browse/{code}"); h != planner {
 		t.Fatalf("own link wins: %q", h)
+	}
+}
+
+func TestLanes(t *testing.T) {
+	svc, _, rec := setup(t)
+	ctx := context.Background()
+	pay, _ := svc.CreateService(ctx, "lead", patok.ServiceInput{Group: "minerva", Project: "minerva/backend/payment-svc"})
+	cart, _ := svc.CreateService(ctx, "lead", patok.ServiceInput{Group: "minerva", Project: "minerva/backend/cart-svc"})
+	web, _ := svc.CreateService(ctx, "lead", patok.ServiceInput{Group: "minerva", Project: "minerva/frontend/web-portal"})
+	admin, _ := svc.CreateService(ctx, "lead", patok.ServiceInput{Group: "minerva", Project: "minerva/frontend/admin-web"})
+	if web.Kind != "fe" || admin.Kind != "fe" || pay.Kind != "be" {
+		t.Fatalf("kinds: %s %s %s", web.Kind, admin.Kind, pay.Kind)
+	}
+	fe := func(ids ...int) patok.ClaimInput { return patok.ClaimInput{Lane: patok.LaneFE, ServiceIDs: ids} }
+	be := func(ids ...int) patok.ClaimInput { return patok.ClaimInput{Lane: patok.LaneBE, ServiceIDs: ids} }
+
+	// Wrong lane for a service, two FEs at once, and BE without a service are refused.
+	for name, in := range map[string]patok.ClaimInput{
+		"fe service as be": be(web.ID), "be service as fe": fe(pay.ID), "two fe": fe(web.ID, admin.ID), "be without service": be(),
+	} {
+		if _, err := svc.ClaimMany(ctx, "andi", "dev-001", in); code(err) != "invalid" {
+			t.Fatalf("%s: want invalid, got %v", name, err)
+		}
+	}
+
+	// One FE per env: another FE project is refused too. BE services are shared by service.
+	c, err := svc.Claim(ctx, "andi", "dev-001", fe(web.ID))
+	if err != nil || c.Lane != patok.LaneFE {
+		t.Fatalf("fe claim: %+v %v", c, err)
+	}
+	if _, err := svc.Claim(ctx, "budi", "dev-001", fe(admin.ID)); code(err) != "env_held" || !strings.Contains(err.Error(), "frontend") {
+		t.Fatalf("second fe: %v", err)
+	}
+	if _, err := svc.Claim(ctx, "budi", "dev-001", fe()); code(err) != "env_held" {
+		t.Fatalf("second fe without service: %v", err)
+	}
+	if c, err := svc.Claim(ctx, "budi", "dev-001", be(pay.ID)); err != nil || c.Lane != patok.LaneBE {
+		t.Fatalf("be next to fe: %+v %v", c, err)
+	}
+	if _, err := svc.Claim(ctx, "citra", "dev-001", be(cart.ID)); err != nil {
+		t.Fatalf("other be service: %v", err)
+	}
+	if _, err := svc.Claim(ctx, "citra", "dev-001", be(pay.ID)); code(err) != "env_held" {
+		t.Fatalf("same be service: %v", err)
+	}
+	if _, err := svc.Claim(ctx, "dimas", "dev-001", patok.ClaimInput{WholeEnv: true}); code(err) != "env_held" {
+		t.Fatalf("whole env over lanes: %v", err)
+	}
+	// CI deploying another FE project is refused while the FE lane is held.
+	if _, err := svc.CICheck(ctx, patok.CICheckInput{Env: "dev-001", User: "dimas", Ref: "feat/a", Project: admin.Project},
+		func(string) bool { return false }); code(err) != "env_held" {
+		t.Fatalf("ci fe: %v", err)
+	}
+
+	// Queue for the FE lane; queuing for an FE service means the same lane.
+	q, err := svc.JoinQueue(ctx, "budi", "dev-001", 0, false, true)
+	if err != nil || !q.FE || q.Scope() != "dev-001 (Frontend)" {
+		t.Fatalf("fe queue: %+v %v", q, err)
+	}
+	if _, err := svc.JoinQueue(ctx, "budi", "dev-001", admin.ID, false, false); code(err) != "already_queued" {
+		t.Fatalf("fe service queue is the lane: %v", err)
+	}
+	if err := releaseEnvService(ctx, svc, "andi", "dev-001"); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(50 * time.Millisecond)
+	rec.mu.Lock()
+	var told bool
+	for _, ev := range rec.events {
+		if ev.Kind == patok.EventQueueTurn && ev.Actor == "budi" && ev.Ref == "dev-001 (Frontend)" {
+			told = true
+		}
+	}
+	rec.mu.Unlock()
+	if !told {
+		t.Fatal("budi should be told the frontend is free")
+	}
+	// budi takes it (a different FE project now) and leaves the queue.
+	if c, err := svc.Claim(ctx, "budi", "dev-001", fe(admin.ID)); err != nil || c.Service.ID != admin.ID {
+		t.Fatalf("fe after release: %+v %v", c, err)
+	}
+
+	// No FE service registered (EVA): an FE claim names none; with exactly one, it is picked.
+	c, err = svc.Claim(ctx, "eka", "dev-eva-001", fe())
+	if err != nil || c.Service != nil || c.Scope("dev-eva-001") != "dev-eva-001 (Frontend)" {
+		t.Fatalf("fe without service: %+v %v", c, err)
+	}
+	if _, err := svc.Claim(ctx, "fajar", "dev-eva-001", fe()); code(err) != "env_held" {
+		t.Fatalf("second fe on eva: %v", err)
+	}
+	evaWeb, _ := svc.CreateService(ctx, "lead", patok.ServiceInput{Group: "eva", Project: "eva/frontend/eva-web"})
+	c, err = svc.Claim(ctx, "fajar", "dev-eva-002", fe())
+	if err != nil || c.Service == nil || c.Service.ID != evaWeb.ID {
+		t.Fatalf("single fe service picked: %+v %v", c, err)
 	}
 }

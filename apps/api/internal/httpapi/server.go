@@ -176,6 +176,7 @@ type claimBody struct {
 	ServiceIDs      []int    `json:"serviceIds"`
 	Holder          string   `json:"holder"` // session routes: whose session (default: me)
 	WholeEnv        bool     `json:"wholeEnv"`
+	Lane            string   `json:"lane"` // be | fe (claims and queue)
 	Branch          string   `json:"branch"`
 	Purpose         string   `json:"purpose"`
 	Ticket          string   `json:"ticket"`
@@ -190,7 +191,7 @@ func (s *Server) claim(c *fiber.Ctx) error {
 	}
 	cl, err := s.svc.ClaimMany(c.Context(), auth.CurrentUser(c).Username, c.Params("name"), patok.ClaimInput{
 		Duration: time.Duration(b.DurationMinutes) * time.Minute, Indefinite: b.Indefinite,
-		ServiceID: b.ServiceID, ServiceIDs: b.ServiceIDs, WholeEnv: b.WholeEnv,
+		ServiceID: b.ServiceID, ServiceIDs: b.ServiceIDs, WholeEnv: b.WholeEnv, Lane: b.Lane,
 		Branch: b.Branch, Purpose: b.Purpose, Ticket: b.Ticket, TicketURL: b.TicketURL, Members: b.Members, Source: "web",
 	})
 	if err != nil {
@@ -325,7 +326,7 @@ func (s *Server) joinQueue(c *fiber.Ctx) error {
 	if err := c.BodyParser(&b); err != nil {
 		return bad("body tidak valid")
 	}
-	q, err := s.svc.JoinQueue(c.Context(), auth.CurrentUser(c).Username, c.Params("name"), b.ServiceID, b.WholeEnv)
+	q, err := s.svc.JoinQueue(c.Context(), auth.CurrentUser(c).Username, c.Params("name"), b.ServiceID, b.WholeEnv, b.Lane == patok.LaneFE)
 	if err != nil {
 		return err
 	}
