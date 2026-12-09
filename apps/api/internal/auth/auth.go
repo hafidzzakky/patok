@@ -199,8 +199,12 @@ func (a *Auth) fetchGitLabUser(ctx context.Context, tok *oauth2.Token) (*User, e
 	return &User{Username: u.Username, Name: u.Name, AvatarURL: u.AvatarURL}, nil
 }
 
+// logout deletes the session cookie. The deleting cookie must carry the same Path (and the other
+// attributes) as the one set at login: without Path the browser scopes it to /auth and the real
+// session cookie on / survives, so the user stays signed in.
 func (a *Auth) logout(c *fiber.Ctx) error {
-	c.ClearCookie(sessionCookie)
+	c.Cookie(&fiber.Cookie{Name: sessionCookie, Value: "", Path: "/", HTTPOnly: true, Secure: a.secure,
+		SameSite: "Lax", Expires: time.Unix(0, 0), MaxAge: -1})
 	return c.SendStatus(http.StatusNoContent)
 }
 

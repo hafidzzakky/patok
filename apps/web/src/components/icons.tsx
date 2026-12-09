@@ -191,3 +191,9 @@ export const HandoffIcon = (p: P) => (
     <path d="M4 8h13M13 4l4 4-4 4M20 16H7M11 12l-4 4 4 4" />
   </svg>
 )
+/** A door with an arrow leaving it: sign out. */
+export const LogoutIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4M15 8l4 4-4 4M19 12H9" />
+  </svg>
+)
