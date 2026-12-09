@@ -2,6 +2,7 @@
 package httpapi
 
 import (
+	"context"
 	"crypto/subtle"
 	"errors"
 	"log/slog"
@@ -11,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
@@ -31,6 +33,9 @@ type Server struct {
 	db   *pgxpool.Pool
 	// webhookSecret is GitLab's "Secret token" for /webhooks/gitlab; empty disables the route.
 	webhookSecret string
+	// profileMu guards profileRun, the last time names and avatars were refreshed from GitLab.
+	profileMu  sync.Mutex
+	profileRun time.Time
 }
 
 func New(svc *patok.Service, a *auth.Auth, gl *gitlab.Client, db *pgxpool.Pool, webDir, webhookSecret string) *fiber.App {
@@ -326,7 +331,7 @@ func (s *Server) sessionMembers(c *fiber.Ctx) error {
 
 func (s *Server) sessionTicket(c *fiber.Ctx) error {
 	var b struct {
-		Holder string `json:"holder"`
+		Holder    string `json:"holder"`
 		Ticket    string `json:"ticket"`
 		TicketURL string `json:"ticketUrl"`
 	}
@@ -459,11 +464,40 @@ func (s *Server) deleteService(c *fiber.Ctx) error {
 
 // listUsers returns everyone Patok knows (names and GitLab avatars), for showing people.
 func (s *Server) listUsers(c *fiber.Ctx) error {
+	s.refreshProfiles(c.Context(), auth.CurrentUser(c).Username)
 	users, err := gitlab.KnownUsers(c.Context(), s.db, "", 2000)
 	if err != nil {
 		return err
 	}
 	return c.JSON(users)
+}
+
+// refreshProfiles brings missing or day-old names and avatars up to date from GitLab, as the
+// viewer, before the people list is sent. It runs at most once a minute across all viewers and
+// gives up after a few seconds, so the list is never held up for long.
+func (s *Server) refreshProfiles(ctx context.Context, viewer string) {
+	s.profileMu.Lock()
+	if time.Since(s.profileRun) < time.Minute {
+		s.profileMu.Unlock()
+		return
+	}
+	s.profileRun = time.Now()
+	s.profileMu.Unlock()
+
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	n, err := s.gl.RefreshProfiles(ctx, viewer, 40)
+	switch {
+	case errors.Is(err, gitlab.ErrNoToken):
+		// This viewer cannot call GitLab (dev mode, or signed in before API access); let the next one try.
+		s.profileMu.Lock()
+		s.profileRun = time.Time{}
+		s.profileMu.Unlock()
+	case err != nil:
+		slog.Warn("profile refresh failed", "err", err)
+	case n > 0:
+		slog.Info("profiles refreshed from gitlab", "count", n)
+	}
 }
 
 // lookupResult tells the UI where results came from: "gitlab" (live search as the user) or

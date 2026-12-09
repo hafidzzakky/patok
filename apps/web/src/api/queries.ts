@@ -291,9 +291,10 @@ export function useLogout() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: () => post<void>('/auth/logout'),
-    onSuccess: () => {
+    // Leave even if the request fails (e.g. the session already expired): the login page shows next.
+    onSettled: () => {
       qc.clear()
-      window.location.href = '/'
+      window.location.replace('/')
     },
   })
 }
