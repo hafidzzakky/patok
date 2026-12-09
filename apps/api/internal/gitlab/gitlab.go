@@ -182,8 +182,8 @@ func RememberUsers(ctx context.Context, db *pgxpool.Pool, users ...User) error {
 			continue
 		}
 		if _, err := db.Exec(ctx, `
-			INSERT INTO users (username, display, name, avatar_url, updated_at) VALUES (lower($1), $1, $2, $3, now())
-			ON CONFLICT (username) DO UPDATE SET display = EXCLUDED.display,
+			INSERT INTO users (username, display, name, avatar_url, updated_at, checked_at) VALUES (lower($1), $1, $2, $3, now(), now())
+			ON CONFLICT (username) DO UPDATE SET display = EXCLUDED.display, checked_at = now(),
 			  name = COALESCE(NULLIF(EXCLUDED.name, ''), users.name),
 			  avatar_url = COALESCE(NULLIF(EXCLUDED.avatar_url, ''), users.avatar_url), updated_at = now()`,
 			u.Username, u.Name, u.AvatarURL); err != nil {
@@ -223,4 +223,98 @@ func RecentBranches(ctx context.Context, db *pgxpool.Pool, project, query string
 		return nil, err
 	}
 	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+// ---------------------------------------------------------------- profile refresh
+
+// profileTTL is how long a stored name/avatar is trusted before it is looked up again, so a new
+// GitLab avatar shows up within a day.
+const profileTTL = 24 * time.Hour
+
+// RefreshProfiles looks up, as asUser, the GitLab profile of people Patok shows (claim holders,
+// team members, people queued or deploying, recent sign-ins) whose name and avatar were never
+// stored or are older than profileTTL. Old accounts need this: profiles used to be stored only at
+// sign-in, so someone who has not signed in since (or only ever deployed through CI) had none.
+// Lookups run a few at a time; people GitLab does not know are marked as checked too, so they are
+// not asked for again before profileTTL. Returns how many profiles were stored.
+func (c *Client) RefreshProfiles(ctx context.Context, asUser string, limit int) (int, error) {
+	if c.oauth == nil {
+		return 0, ErrNoToken
+	}
+	rows, err := c.db.Query(ctx, `
+		WITH seen AS (
+			SELECT lower(username) AS u FROM claims WHERE started_at > now() - interval '90 days'
+			UNION SELECT lower(m) FROM claims, unnest(members) m WHERE started_at > now() - interval '90 days'
+			UNION SELECT lower(username) FROM queue WHERE created_at > now() - interval '90 days'
+			UNION SELECT lower(username) FROM deployments WHERE deployed_at > now() - interval '90 days'
+			UNION SELECT username FROM users
+			UNION SELECT lower($1)
+		)
+		SELECT s.u FROM seen s LEFT JOIN users k ON k.username = s.u
+		WHERE s.u <> '' AND (k.username IS NULL OR k.checked_at IS NULL OR k.checked_at < $2)
+		ORDER BY k.checked_at NULLS FIRST LIMIT $3`, asUser, time.Now().Add(-profileTTL), limit)
+	if err != nil {
+		return 0, err
+	}
+	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil || len(names) == 0 {
+		return 0, err
+	}
+
+	type result struct {
+		name  string
+		found *User
+		err   error
+	}
+	out := make(chan result, len(names))
+	sem := make(chan struct{}, 4)
+	for _, n := range names {
+		go func(n string) {
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			var raw []struct {
+				Username  string `json:"username"`
+				Name      string `json:"name"`
+				AvatarURL string `json:"avatar_url"`
+			}
+			err := c.get(ctx, asUser, "/users", url.Values{"username": {n}}, &raw)
+			r := result{name: n, err: err}
+			for _, u := range raw {
+				if strings.EqualFold(u.Username, n) {
+					r.found = &User{Username: u.Username, Name: u.Name, AvatarURL: u.AvatarURL}
+				}
+			}
+			out <- r
+		}(n)
+	}
+	stored := 0
+	for range names {
+		r := <-out
+		if errors.Is(r.err, ErrNoToken) {
+			return stored, ErrNoToken // asUser cannot call GitLab; nobody else is tried with it
+		}
+		if r.err != nil {
+			continue // try again next time
+		}
+		u := User{Username: r.name}
+		if r.found != nil {
+			u = *r.found
+		}
+		// GitLab is the source of truth here: a removed avatar is cleared too.
+		if _, err := c.db.Exec(ctx, `
+			INSERT INTO users (username, display, name, avatar_url, updated_at, checked_at)
+			VALUES (lower($1), $1, $2, $3, now(), now())
+			ON CONFLICT (username) DO UPDATE SET checked_at = now(),
+			  display = CASE WHEN $4 THEN EXCLUDED.display ELSE users.display END,
+			  name = CASE WHEN $4 AND EXCLUDED.name <> '' THEN EXCLUDED.name ELSE users.name END,
+			  avatar_url = CASE WHEN $4 THEN EXCLUDED.avatar_url ELSE users.avatar_url END,
+			  updated_at = CASE WHEN $4 THEN now() ELSE users.updated_at END`,
+			u.Username, u.Name, u.AvatarURL, r.found != nil); err != nil {
+			return stored, err
+		}
+		if r.found != nil {
+			stored++
+		}
+	}
+	return stored, nil
 }

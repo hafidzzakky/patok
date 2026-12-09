@@ -20,9 +20,12 @@ export function Avatar({
   ring?: string
 }) {
   const people = usePeople()
-  const [broken, setBroken] = useState(false)
+  // The URL that failed to load: a newer one (after a profile refresh) gets its own try.
+  const [broken, setBroken] = useState<string>()
   const dim = SIZES[size]
-  const url = src || people.data?.get(username.toLowerCase())?.avatarUrl
+  // Patok's people directory is refreshed from GitLab daily, so it wins over a URL carried in an
+  // older session (which can point at an avatar the person has since replaced).
+  const url = people.data?.get(username.toLowerCase())?.avatarUrl || src
 
   if (ring) {
     return (
@@ -33,14 +36,14 @@ export function Avatar({
       </span>
     )
   }
-  if (url && !broken) {
+  if (url && url !== broken) {
     return (
       <img
         src={url}
         alt=""
         loading="lazy"
         referrerPolicy="no-referrer"
-        onError={() => setBroken(true)}
+        onError={() => setBroken(url)}
         className={`${dim} shrink-0 rounded-full bg-base-200 object-cover ring-1 ring-base-300`}
       />
     )
