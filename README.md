@@ -70,14 +70,17 @@ Bagian ini menjelaskan apa yang terjadi di balik layar, dari developer membuka d
 
 1. **Buka Patok** dan masuk dengan tombol **Masuk dengan GitLab**.
 2. **Cari env yang kosong** di dashboard (titik hijau "Kosong"), per group (Minerva, EVA, ...).
-3. **Patok env-nya**: klik **Claim**, pilih **service** yang akan kamu deploy (atau **seluruh env**), durasi (1, 2, 4, atau 8 jam, atau **tanpa batas waktu**), cari branch dan isi keperluan, lalu tambahkan **anggota tim** (dicari dari GitLab) kalau rekan setim juga akan deploy ke sana.
+3. **Patok env-nya**: klik **Claim**, pilih yang di-claim: **Backend** (centang service BE yang akan kamu deploy), **Frontend** (FE env itu), atau **Seluruh env**, lalu durasi (1, 2, 4, atau 8 jam, atau **tanpa batas waktu**), cari branch dan isi keperluan, lalu tambahkan **anggota tim** (dicari dari GitLab) kalau rekan setim juga akan deploy ke sana.
    - Fitur lintas service? Centang semua service-nya dalam satu claim.
+   - **Frontend hanya satu per env**: kalau FE env itu sudah di-claim orang lain, kamu tidak bisa claim FE di sana (tombol Claim nonaktif) dan bisa **Antre**. **Backend boleh berbarengan** asalkan service-nya beda.
    - Env yang **sebagian dipakai** (titik biru) masih bisa di-claim untuk service lain lewat tombol **Claim service**.
    - Developer FE: buka **Versi yang jalan** di detail env untuk melihat branch BE apa yang sedang jalan di sana sebelum testing.
 4. **Deploy seperti biasa** dari GitLab. Job deploy memanggil Patok dulu; karena service-nya sudah kamu patok, deploy jalan.
+   - Kalau token Patok tidak bisa dipasang di job deploy, cukup claim **manual** dari web seperti langkah 3; template CI hanya pelengkap.
    - Langsung deploy tanpa claim juga boleh: kalau service itu belum dipakai di env tersebut, pipeline **otomatis mematok** service itu untukmu.
 5. **Perlu lebih lama?** Klik **+1 jam** sebelum habis. Patok mengirim pengingat ke Teams 30 menit sebelumnya.
-6. **Sudah selesai?** Klik **Lepas**, supaya env langsung bisa dipakai orang lain. Kalau lupa, claim berdurasi dilepas otomatis saat waktunya habis.
+6. **Gantian dengan orang lain?** Di detail env, klik **Serahkan** dan pilih penerimanya (orang yang antre untuk claim-mu muncul paling atas). Claim langsung pindah tangan tanpa jeda, jadi Frontend atau service itu tidak bisa diserobot di antaranya.
+7. **Sudah selesai?** Klik **Lepas**, supaya env langsung bisa dipakai orang lain. Kalau lupa, claim berdurasi dilepas otomatis saat waktunya habis.
 
 ### 2. Siklus hidup claim
 
@@ -108,17 +111,19 @@ stateDiagram-v2
 Hal yang perlu diketahui:
 - Diagram di atas berlaku untuk **setiap claim**: satu claim seluruh env, atau satu claim per service.
 - **Sesi**: claim service baru milik orang yang sudah memegang service lain di env yang sama (dari web maupun auto-claim CI) bergabung ke sesinya: anggota tim digabung, dan semua claim berdurasi diselaraskan ke jam berakhir yang paling akhir. **+1 jam** dan **Lepas** di kartu/detail berlaku untuk seluruh sesi, dengan satu notifikasi Teams.
-- **Satu service hanya bisa punya satu claim aktif per env, dan claim seluruh env tidak bisa berdampingan dengan claim lain.** Database menjaganya dengan unique index, dan baris env dikunci saat claim dibuat, jadi kalau dua orang menekan Claim bersamaan, hanya satu yang berhasil; yang lain mendapat pesan bahwa env atau service itu baru saja di-claim orang lain.
+- **Backend, Frontend, seluruh env.** Setiap claim punya jalur (`lane`): `be` per service, `fe` satu per env, atau seluruh env. Claim Frontend tidak wajib memilih service: kalau group env punya tepat satu service FE, Patok memakainya; kalau ada beberapa, pilih salah satu; kalau belum ada, claim tetap tercatat sebagai "Frontend". Claim Backend butuh service BE yang terdaftar; karena claim manual tidak mendaftarkan service otomatis seperti pipeline, minta admin mendaftarkan service BE di halaman Admin.
+- **Satu service hanya bisa punya satu claim aktif per env, Frontend hanya satu per env, dan claim seluruh env tidak bisa berdampingan dengan claim lain.** Database menjaganya dengan unique index, dan baris env dikunci saat claim dibuat, jadi kalau dua orang menekan Claim bersamaan, hanya satu yang berhasil; yang lain mendapat pesan bahwa env atau service itu baru saja di-claim orang lain.
 - **Claim yang sudah lewat waktu dianggap selesai seketika**, walaupun sweeper (lihat nomor 4) belum sempat menutupnya. Dashboard dan pipeline sudah memperlakukan env itu sebagai kosong.
 - **Pemegang** bisa menambah waktu, mengubah anggota tim, dan melepas. **Anggota tim** hanya boleh deploy. **Admin** bisa menambah waktu dan melepas paksa claim siapa pun.
 - Claim tanpa batas waktu hanya berakhir kalau dilepas manual oleh pemegang atau admin.
+- **Serahkan claim**: pemegang (atau admin) bisa memindahkan seluruh sesinya, atau sebagian service saja, ke orang lain dalam satu langkah. Penerima mendapat sisa waktu atau durasi baru (1/2/4 jam); branch dikosongkan, tiket dan anggota tim ikut. Kalau penerima sudah memegang sesuatu di env itu, claim yang diterima bergabung ke sesinya. Batas env per orang tetap berlaku untuk penerima. Antrean tidak dikabari karena target tidak pernah kosong, dan entri antrean penerima untuk target itu tertutup sendiri. Riwayat dan Teams mencatat *"🤝 @gita menyerahkan dev-003 (web-portal) ke @hana"*.
 - **Dilepas otomatis saat MR di-merge**: kalau webhook GitLab dipasang (lihat [Memasang di GitLab](#memasang-di-gitlab-self-hosted)), claim service yang branch-nya sama dengan source branch MR yang baru di-merge langsung dilepas (alasan "MR di-merge" di riwayat), tanpa menunggu habis waktu.
-- **Tiket**: saat claim, tempel link task **Microsoft Planner** (di Planner: buka task → `⋯` → *Salin link ke tugas*), link lain (Jira, dll.), atau ID singkat seperti `MIN-123`. Tiket tampil di kartu, detail env, dan riwayat; bisa dicari di dashboard. Notifikasi Teams memuat tiketnya plus tombol **Buka task Planner**. Satu tiket per sesi: claim service berikutnya (termasuk auto-claim CI) ikut tiket sesi itu, dan pemegang atau admin bisa mengubahnya di detail env. Dari pipeline, isi variable `PATOK_TICKET` saat *Run pipeline*.
-- **Tipe service (BE/FE)**: ditebak dari path GitLab (`.../backend/...`, `-svc`, `-api` → BE; `.../frontend/...`, `-web`, `-portal` → FE), dan bisa diubah admin. Hanya untuk tampilan: dialog claim mengelompokkan service per tipe.
+- **Tiket**: saat claim, isi **kode tiket** (mis. `ITSM-1234`) dan, kalau ada, link-nya (task Planner: `⋯` → *Salin link ke tugas*, atau halaman ITSM). Kode tampil di kartu, detail env, riwayat, dan notifikasi Teams, dan bisa diklik siapa saja untuk membuka tiketnya: ke link yang diisi, atau, kalau link kosong dan `TICKET_URL_TEMPLATE` diatur, ke halaman tiket yang dibentuk dari kodenya. Tiket bisa dicari di dashboard. Satu tiket per sesi: claim service berikutnya (termasuk auto-claim CI) ikut tiket sesi itu. Claim tanpa tiket (mis. auto-claim dari pipeline) bisa dilengkapi belakangan oleh pemegangnya lewat tombol **+ Tiket** di kartu dashboard atau di detail env; admin juga bisa mengubahnya di detail env.
+- **Tipe service (BE/FE)**: ditebak dari path GitLab (`.../backend/...`, `-svc`, `-api` → BE; `.../frontend/...`, `-web`, `-portal` → FE), dan bisa diubah admin. Service FE hanya bisa di-claim lewat pilihan **Frontend** (dan ikut aturan satu FE per env, termasuk auto-claim CI), service BE lewat **Backend**.
 
 #### Antrean
 
-Kalau service (atau seluruh env) yang kamu butuhkan sedang dipegang orang lain, klik **Antre**. Saat dilepas (manual, habis waktu, atau MR di-merge), orang **pertama** di antrean dikabari di Teams (*"🔔 @budi, dev-001 sudah kosong dan kamu antrean pertama"*) dan punya **giliran 15 menit**; kalau belum di-claim, orang berikutnya dikabari. Antrean hanya memberi kabar, tidak memesan: siapa pun yang lebih dulu claim tetap mendapatkannya. Entri antreanmu tertutup sendiri kalau kamu meng-claim target itu, dan bisa dibatalkan kapan saja.
+Kalau service, Frontend, atau seluruh env yang kamu butuhkan sedang dipegang orang lain, klik **Antre**. Saat dilepas (manual, habis waktu, atau MR di-merge), orang **pertama** di antrean dikabari di Teams (*"🔔 @budi, dev-001 sudah kosong dan kamu antrean pertama"*) dan punya **giliran 15 menit**; kalau belum di-claim, orang berikutnya dikabari. Antrean hanya memberi kabar, tidak memesan: siapa pun yang lebih dulu claim tetap mendapatkannya. Entri antreanmu tertutup sendiri kalau kamu meng-claim target itu, dan bisa dibatalkan kapan saja.
 
 ### 3. Deploy lewat pipeline
 
@@ -187,11 +192,11 @@ Sweeper aman dijalankan di beberapa replica sekaligus, karena setiap claim hanya
 
 ### 5. Notifikasi MS Teams
 
-Setiap group bisa punya webhook Teams sendiri (diatur di halaman Admin). Kalau tidak ada, dipakai `TEAMS_WEBHOOK_URL`. Kalau keduanya kosong, notifikasi tidak dikirim.
+Setiap group bisa punya webhook Teams sendiri (diatur di halaman Admin). Kalau tidak ada, dipakai `TEAMS_WEBHOOK_URL`. Kalau keduanya kosong, notifikasi tidak dikirim. Cara memasangnya: [Tutorial: mengaktifkan notifikasi Teams](#tutorial-mengaktifkan-notifikasi-teams).
 
 | Kejadian | Kapan | Isi kartu |
 |---|---|---|
-| Claim | Env di-claim (web atau auto-claim CI) | Pemegang, branch, sampai kapan, keperluan, anggota, tiket + tombol **Buka task Planner** |
+| Claim | Env di-claim (web atau auto-claim CI) | Pemegang, branch, sampai kapan, keperluan, anggota, kode tiket + tombol **Buka tiket** |
 | Dilepas | Pemegang melepas, atau admin melepas paksa | Siapa yang melepas |
 | Habis waktu | Sweeper melepas claim yang habis | Env sekarang kosong |
 | Hampir habis | 30 menit sebelum habis | Ajakan menambah waktu |
@@ -254,8 +259,8 @@ Semua data ada di PostgreSQL; migrasi dijalankan otomatis saat server start.
 | `groups` | Project/tim (Minerva, EVA, ...) dan webhook Teams-nya |
 | `environments` | Env dev, group-nya, namespace Kubernetes, URL aplikasi, aktif/nonaktif |
 | `services` | Project GitLab per group (`source` = `admin`, atau `ci` kalau terdaftar otomatis), `kind` = `be`/`fe`/`other` |
-| `queue` | Antrean per env/service: siapa, sejak kapan, kapan dikabari atau dibatalkan |
-| `claims` | Siapa memegang env apa (seluruh env atau satu service), branch, keperluan, tiket, anggota tim, mulai, habis (kosong = tanpa batas), kapan dan kenapa dilepas |
+| `queue` | Antrean per env/service/Frontend (`fe`): siapa, sejak kapan, kapan dikabari atau dibatalkan |
+| `claims` | Siapa memegang env apa (jalur `lane`: seluruh env, `be` per service, atau `fe` satu per env), branch, keperluan, tiket, anggota tim, mulai, habis (kosong = tanpa batas), kapan dan kenapa dilepas, dan dari/ke siapa claim diserahkan |
 | `users` | Profil GitLab yang pernah dilihat (nama, avatar) untuk avatar dan pencarian cadangan |
 | `gitlab_tokens` | Token OAuth GitLab per pengguna, terenkripsi |
 | `deployments` | Setiap deploy yang tercatat dari pipeline: siapa, project, ref, commit, status, force |
@@ -334,7 +339,7 @@ Lalu buka **http://localhost:5173** dan masuk dengan username apa saja, misalnya
 | Perintah | Kegunaan |
 |---|---|
 | `make dev-oauth` | Seperti `make dev`, tapi login lewat tombol **Masuk dengan GitLab** yang asli, terhubung ke GitLab tiruan di :9999 (pilih username di halamannya). GitLab tiruan juga melayani pencarian user, branch, dan avatar. Cocok untuk mencoba alur OAuth dan pencarian. |
-| `make deploy ENV=dev-003 AS=andi` | Simulasi job deploy GitLab: cek ke Patok, "deploy", lalu catat hasilnya, sama seperti `ci/patok.yml`. Project (= service) diatur dengan `PROJECT=minerva/backend/cart-svc`. Tiket dikirim dengan `TICKET=<link Planner>`. Tambahkan `ARGS=--fail` untuk deploy gagal, atau `ARGS=--force` untuk force deploy (harus admin, mis. `AS=lead`). |
+| `make deploy ENV=dev-003 AS=andi` | Simulasi job deploy GitLab: cek ke Patok, "deploy", lalu catat hasilnya, sama seperti `ci/patok.yml`. Project (= service) diatur dengan `PROJECT=minerva/backend/cart-svc`. Tambahkan `ARGS=--fail` untuk deploy gagal, atau `ARGS=--force` untuk force deploy (harus admin, mis. `AS=lead`). |
 | `make merge BRANCH=feat/x PROJECT=minerva/backend/cart-svc` | Simulasi webhook GitLab "MR di-merge": claim service dengan branch itu langsung dilepas dan orang di antrean dikabari. `AS=lead` mengatur siapa yang merge. |
 | `make reset-db` | Hapus semua data lokal lalu isi ulang data contoh. |
 | `make seed` | Isi data contoh saja (kalau database kosong). |
@@ -384,6 +389,7 @@ Dev mode (`AUTH_MODE=dev`) dan GitLab tiruan hanya untuk laptop sendiri: siapa p
 | `INDEFINITE_REMINDER_HOURS` | `24` | Interval pengingat Teams untuk claim tanpa batas |
 | `BASE_BRANCHES` | `main,master,develop,development,staging` | Branch bersama. Service yang masih di branch lain (selain tag rilis seperti `v2.3.0`) setelah claim-nya selesai ditandai **Belum dikembalikan** |
 | `GITLAB_WEBHOOK_SECRET` | — | Secret token webhook GitLab untuk melepas claim otomatis saat MR di-merge. Kosong = endpoint `/webhooks/gitlab` mati |
+| `TICKET_URL_TEMPLATE` | — | Link tiket dari kodenya, mis. `https://itsm.kantor.internal/browse/{code}`. Kalau diisi, kode tiket tanpa link tetap bisa diklik |
 | `TZ` | — | Set `Asia/Jakarta` supaya jam di pesan CI/Teams sesuai WIB |
 | `WEB_DIR` | — | Folder hasil build web (sudah diset di Docker image) |
 
@@ -414,65 +420,159 @@ Aplikasi ini sebelumnya bernama **Env Lock**, dan repo-nya `hafidzzakky/hantam`.
 
 1. **Buat OAuth application** di GitLab (Admin Area → Applications, atau di group): scope `read_user` dan `read_api`, redirect URI `https://<patok-host>/auth/callback`. Centang **Trusted** supaya GitLab melewati halaman persetujuan, sehingga login cukup satu klik. Isi `GITLAB_CLIENT_ID` dan `GITLAB_CLIENT_SECRET` dari aplikasi ini, dengan `AUTH_MODE=gitlab` (default).
 2. **Deploy** image ini ke cluster (lihat `deploy/k8s/patok.yaml`) dengan Postgres yang sudah ada.
-3. **Pasang CI/CD variable di level group** (Minerva & EVA): `PATOK_URL` dan `PATOK_TOKEN` (masked).
-4. **Di setiap repo aplikasi**, include template lalu extend job deploy:
-
-```yaml
-include:
-  - project: 'platform/patok'
-    ref: main
-    file: '/ci/patok.yml'
-
-deploy:dev:
-  extends: .patok-deploy
-  stage: deploy
-  when: manual
-  variables:
-    TARGET_ENV: dev-003            # bisa diganti saat "Run pipeline"
-    PATOK_TICKET: ""               # opsional: link task Planner, isi saat "Run pipeline"
-  script:
-    - helm upgrade --install my-app ./chart -n "$TARGET_ENV"
-```
-
-Kalau job sudah punya `before_script`/`after_script` sendiri, sisipkan bagiannya:
-
-```yaml
-  before_script:
-    - !reference [.patok-scripts, check]
-    - ...langkah kamu
-  after_script:
-    - !reference [.patok-scripts, report]
-```
-
-`.patok-deploy` juga memasang `resource_group: patok-$TARGET_ENV`, sehingga GitLab tidak menjalankan dua deploy ke env yang sama secara bersamaan.
-
-5. **(Opsional) Lepas otomatis saat MR di-merge.** Isi `GITLAB_WEBHOOK_SECRET` dengan string acak, lalu di group Minerva & EVA (atau per project): **Settings → Webhooks → Add new webhook**:
+3. **Pasang auto-claim di pipeline** setiap repo aplikasi: ikuti [tutorial di bawah](#tutorial-auto-claim-dari-pipeline-gitlab).
+3. **(Opsional) Lepas otomatis saat MR di-merge.** Isi `GITLAB_WEBHOOK_SECRET` dengan string acak, lalu di group Minerva & EVA (atau per project): **Settings → Webhooks → Add new webhook**:
    - URL: `https://<patok-host>/webhooks/gitlab`
    - Secret token: nilai `GITLAB_WEBHOOK_SECRET`
    - Trigger: centang **Merge request events** saja
 
    Patok hanya bereaksi pada MR yang di-merge, dan hanya melepas claim yang **project**-nya sama dengan project MR dan **branch**-nya sama dengan source branch MR. Kalau `GITLAB_WEBHOOK_SECRET` kosong, endpoint ini mati (404); token yang salah ditolak (401).
 
+### Tutorial: auto-claim dari pipeline GitLab
+
+Dengan ini, setiap job deploy bertanya ke Patok dulu sebelum deploy: env/service yang kosong otomatis di-claim atas nama orang yang menjalankan pipeline, dan deploy ke service yang dipegang orang lain ditolak.
+
+#### Langkah 1 — Simpan template di GitLab (sekali saja)
+
+`include:` di GitLab hanya bisa membaca file dari project GitLab, sedangkan repo Patok ada di GitHub. Salin [`ci/patok.yml`](ci/patok.yml) ke satu project GitLab yang bisa dibaca semua repo, misalnya `platform/ci-templates` (path file `/patok.yml`). Kalau template di repo ini berubah, salin ulang ke sana.
+
+#### Langkah 2 — Siapkan token dan variable (sekali per group)
+
+1. Buat token acak, misalnya `openssl rand -hex 32`, lalu isi ke env server Patok sebagai **`CI_TOKEN`**.
+2. Di GitLab, buka group **Minerva** (lalu ulangi untuk **EVA**) → **Settings → CI/CD → Variables → Add variable**:
+
+| Key | Value | Flag |
+|---|---|---|
+| `PATOK_URL` | `https://patok.kantor.internal` (tanpa `/` di akhir) | **Protected: jangan dicentang** |
+| `PATOK_TOKEN` | sama persis dengan `CI_TOKEN` di server | **Masked: centang**, **Protected: jangan dicentang** |
+
+> ⚠️ Variable yang dicentang **Protected** hanya terbaca di branch/tag protected. Branch fitur biasanya tidak protected, jadi auto-claim diam-diam tidak jalan. Ini penyebab paling sering.
+
+#### Langkah 3 — Ubah job deploy di `.gitlab-ci.yml` setiap repo
+
+```yaml
+include:
+  - project: 'platform/ci-templates'   # project tempat patok.yml disimpan (langkah 1)
+    ref: main
+    file: '/patok.yml'
+
+deploy:dev:
+  extends: .patok-deploy               # ← ini yang memicu cek + auto-claim
+  stage: deploy
+  when: manual
+  variables:
+    TARGET_ENV: dev-003                # nama env persis seperti di Patok; bisa diganti saat "Run pipeline"
+  script:
+    - helm upgrade --install my-app ./chart -n "$TARGET_ENV"
+```
+
+Kalau job sudah punya `before_script`/`after_script` sendiri, milik template tertimpa. Sisipkan bagiannya secara manual:
+
+```yaml
+  before_script:
+    - !reference [.patok-scripts, check]    # cek + auto-claim; taruh paling atas
+    - ...langkah kamu
+  after_script:
+    - !reference [.patok-scripts, report]   # catat hasil deploy ke Patok
+```
+
+Syarat lain:
+- Image job harus punya **`curl`**.
+- Runner harus bisa mengakses `PATOK_URL` (DNS / network policy).
+- `.patok-deploy` juga memasang `resource_group: patok-$TARGET_ENV`, sehingga GitLab tidak menjalankan dua deploy ke env yang sama secara bersamaan.
+
+Service tidak perlu didaftarkan dulu: project GitLab (`CI_PROJECT_PATH`) otomatis terdaftar sebagai service saat pertama kali deploy (tanda **CI** di halaman Admin).
+
+#### Langkah 4 — Coba jalankan
+
+Jalankan job deploy, lalu lihat baris paling atas di log job:
+
+| Log | Artinya |
+|---|---|
+| `✅ patok: dev-003 (cart-svc) kosong, otomatis di-claim untuk @andi sampai …` | Service di-claim atas nama orang yang menjalankan pipeline (durasi `DEFAULT_CLAIM_MINUTES`, default 4 jam). Kalau kamu sudah memegang service lain di env itu, claim ini bergabung ke sesimu. Deploy lanjut. |
+| `✅ patok: dev-003 (cart-svc) dipegang @andi sampai …, lanjut deploy` atau `@budi anggota tim di claim @andi …` | Kamu sudah memegangnya, atau kamu anggota tim claim itu. Deploy lanjut. |
+| `⛔ patok: deploy ke dev-003 DITOLAK (HTTP 409)` + `dev-003 (cart-svc) sedang dipakai @citra …` | Dipegang orang lain; log menyebut siapa, branch-nya, dan sampai kapan. Pilih env lain, antre, atau minta dilepas. |
+
+Setelah ter-claim otomatis, tambahkan kode tiket dari kartu di dashboard lewat **+ Tiket**.
+
+#### Kalau tidak ter-claim otomatis
+
+| Yang terlihat di log job | Penyebab | Perbaikan |
+|---|---|---|
+| Tidak ada baris `patok:` sama sekali | Job tidak memakai template | Pastikan `include` + `extends: .patok-deploy`, atau `!reference [.patok-scripts, check]` kalau punya `before_script` sendiri |
+| `set PATOK_URL…` / `set PATOK_TOKEN…` | Variable tidak terbaca | Pasang di level group, dan **hapus centang Protected** |
+| `set TARGET_ENV…` | Nama env kosong | Isi `TARGET_ENV` di job atau saat *Run pipeline* |
+| `DITOLAK (HTTP 401)` | `PATOK_TOKEN` ≠ `CI_TOKEN` di server | Samakan nilainya |
+| `DITOLAK (HTTP 404)` | `TARGET_ENV` tidak ada di Patok | Pakai nama persis seperti di dashboard (mis. `dev-003`) |
+| `DITOLAK (HTTP 403)` | Env sedang dinonaktifkan admin | Aktifkan di halaman Admin, atau pilih env lain |
+| `DITOLAK (HTTP 000)` | Runner tidak bisa menghubungi Patok | Cek `PATOK_URL` (`https://`, tanpa `/` di akhir) dan akses jaringan runner |
+| `this job image needs curl` | Image tanpa curl | Pakai image yang ada curl, atau install dulu |
+
+Untuk mencoba alurnya di laptop tanpa GitLab, pakai `make deploy ENV=dev-005 AS=andi PROJECT=minerva/backend/cart-svc` (lihat [Menjalankan secara lokal](#menjalankan-secara-lokal-dev-mode)).
+
 ## Notifikasi MS Teams
 
-Office 365 Connector (Incoming Webhook lama) sudah dipensiunkan Microsoft. Gunakan **Workflows**:
-di channel Teams → `…` → **Workflows** → *"Post to a channel when a webhook request is received"*, lalu salin URL-nya ke `TEAMS_WEBHOOK_URL` atau ke group terkait di halaman Admin.
+### Tutorial: mengaktifkan notifikasi Teams
 
-Event yang dikirim: claim, release, claim habis, pengingat hampir habis, pengingat harian claim tanpa batas, deploy (sukses/gagal), force deploy, giliran antrean, dan claim yang dilepas karena MR di-merge.
+Patok mengirim kartu ke channel Teams lewat **Workflows**. Konektor *Incoming Webhook* (Office 365 Connector) yang lama sudah dipensiunkan Microsoft, jadi jangan dipakai.
+
+**1. Buat webhook di channel Teams**
+
+1. Buka channel tujuan (mis. `#minerva-dev`), klik **`⋯`** di samping nama channel → **Workflows**.
+2. Pilih template **"Post to a channel when a webhook request is received"** (di beberapa versi Teams: *"Send webhook alerts to a channel"*).
+3. Beri nama (mis. `Patok`), pastikan Team dan channel-nya benar, lalu **Add workflow**.
+4. **Salin URL** yang muncul (panjang, berawalan `https://...logic.azure.com/...` atau `https://...powerplatform.com/...`).
+
+> URL itu berisi kunci rahasia. Jangan disebar atau di-commit ke repo; simpan di halaman Admin atau di secret server.
+
+**2. Pasang URL-nya di Patok** (salah satu, atau keduanya)
+
+| Cara | Langkah | Dipakai untuk |
+|---|---|---|
+| **Per group** (disarankan) | Login sebagai admin → **Admin** → edit group (Minerva / EVA) → tempel URL di kolom webhook Teams → simpan. Panel group menampilkan status webhook terpasang. | Group itu saja; Minerva dan EVA bisa ke channel berbeda |
+| **Default** | Isi `TEAMS_WEBHOOK_URL=<url>` di environment server, lalu restart Patok | Group yang tidak punya webhook sendiri |
+
+Kalau keduanya kosong, notifikasi tidak dikirim.
+
+**3. Cek konfigurasi server**
+
+- `PUBLIC_URL` berisi alamat Patok yang bisa dibuka tim (mis. `https://patok.kantor`); link di kartu Teams memakai alamat ini.
+- `TZ=Asia/Jakarta` supaya jam di pesan sesuai WIB.
+- Server Patok harus bisa keluar ke internet, ke host webhook tadi. Kalau server di jaringan internal dengan proxy/firewall, minta tim infra membuka akses keluar ke host tersebut.
+
+**4. Coba**
+
+Claim sebuah env dari web. Dalam beberapa detik kartu *"🔒 dev-001 di-claim oleh @kamu"* muncul di channel. Kalau tidak muncul, cek log server Patok:
+
+| Log | Artinya | Solusi |
+|---|---|---|
+| `teams: post failed` | Server tidak bisa menghubungi webhook | Periksa jaringan/proxy keluar dari server |
+| `teams: non-2xx status=...` | URL salah, atau workflow dimatikan/dihapus | Buat ulang workflow dan pasang URL barunya |
+| Tidak ada log Teams sama sekali | Webhook group dan `TEAMS_WEBHOOK_URL` kosong | Pasang URL (langkah 2) |
+
+Untuk mencoba di laptop tanpa Teams, isi `TEAMS_WEBHOOK_URL=log`: pesan ditulis ke log server, mis. `teams (dev log): 🔒 dev-003 di-claim oleh @andi`.
+
+### Yang dikirim
+
+Claim, lepas, claim habis, pengingat 30 menit sebelum habis, pengingat harian claim tanpa batas, deploy (sukses/gagal), force deploy, giliran antrean, claim yang diserahkan, dan claim yang dilepas karena MR di-merge. Rinciannya ada di [Notifikasi MS Teams](#5-notifikasi-ms-teams) pada alur kerja.
+
+> `@username` di kartu adalah teks biasa, bukan mention Teams: orangnya tidak mendapat ping pribadi, hanya pesan di channel.
 
 ## API
 
 | Method | Path | Auth |
 |---|---|---|
 | GET | `/api/me`, `/api/groups`, `/api/environments[?group=]`, `/api/environments/:name[/history]` | session |
-| POST | `/api/environments/:name/claim` `{serviceId, durationMinutes, branch, purpose, ticket, members}` (satu service) | session |
+| POST | `/api/environments/:name/claim` `{serviceId, durationMinutes, branch, purpose, ticket, ticketUrl, members}` (satu service) | session |
 | POST | `/api/environments/:name/claim` `{wholeEnv: true, indefinite: true, purpose}` (seluruh env, tanpa batas) | session |
 | POST | `/api/environments/:name/claim` `{serviceIds: [1, 2], durationMinutes, branch}` (beberapa service, satu sesi) | session |
+| POST | `/api/environments/:name/claim` `{lane: "fe", serviceId?, durationMinutes, branch}` (Frontend, satu per env; `lane: "be"` untuk service BE) | session |
 | POST | `/api/environments/:name/session/extend` `{durationMinutes, holder?}` · `/session/release` `{holder?}` | session (pemilik/admin) |
-| PUT | `/api/environments/:name/session/members` `{members, holder?}` · `/session/ticket` `{ticket, holder?}` | session (pemilik/admin) |
+| POST | `/api/environments/:name/session/transfer` `{to, holder?, claimIds?, durationMinutes}` (0 = sisa waktu) | session (pemilik/admin) |
+| PUT | `/api/environments/:name/session/members` `{members, holder?}` · `/session/ticket` `{ticket, ticketUrl, holder?}` | session (pemilik/admin) |
 | POST | `/api/claims/:id/extend` `{durationMinutes}` · `/api/claims/:id/release` (satu claim saja) | session (pemilik/admin) |
 | PUT | `/api/claims/:id/members` `{members: ["budi"]}` | session (pemilik/admin) |
-| POST | `/api/environments/:name/queue` `{serviceId}` atau `{wholeEnv: true}` · DELETE `/api/queue/:id` | session (batal: pemilik/admin) |
+| POST | `/api/environments/:name/queue` `{serviceId}`, `{lane: "fe"}`, atau `{wholeEnv: true}` · DELETE `/api/queue/:id` | session (batal: pemilik/admin) |
 | GET | `/api/services?group=`, `/api/users` | session |
 | GET | `/api/gitlab/users?search=`, `/api/gitlab/branches?project=&search=` → `{items, source: "gitlab"\|"patok", needsRelogin}` | session |
 | PUT/POST/PATCH/DELETE | `/api/admin/groups/:slug`, `/api/admin/environments[/:name]`, `/api/admin/services[/:id]` (PATCH `{name?, kind?}`) | session admin |

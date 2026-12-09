@@ -41,7 +41,7 @@ func (s *Service) ReleaseMerged(ctx context.Context, in MergeInput) ([]Claim, er
 			  AND sv.gitlab_project = $1 AND c.branch = $2
 			  AND c.released_at IS NULL AND (c.expires_at IS NULL OR c.expires_at > $3)
 			RETURNING e.id, g.teams_webhook_url, c.id, e.name, c.whole_env, sv.id, sv.name, sv.gitlab_project, sv.kind,
-			          c.username, c.branch, c.purpose, c.ticket, c.source, c.members, c.started_at, c.expires_at`,
+			          c.username, c.branch, c.purpose, c.ticket, c.ticket_url, c.source, c.members, c.started_at, c.expires_at`,
 			in.Project, in.Branch, now)
 		if err != nil {
 			return err
@@ -51,7 +51,7 @@ func (s *Service) ReleaseMerged(ctx context.Context, in MergeInput) ([]Claim, er
 			sv := &ServiceRef{}
 			c := &h.claim
 			err := r.Scan(&h.envID, &h.webhook, &c.ID, &c.Env, &c.WholeEnv, &sv.ID, &sv.Name, &sv.Project, &sv.Kind,
-				&c.Username, &c.Branch, &c.Purpose, &c.Ticket, &c.Source, &c.Members, &c.StartedAt, &c.ExpiresAt)
+				&c.Username, &c.Branch, &c.Purpose, &c.Ticket, &c.TicketURL, &c.Source, &c.Members, &c.StartedAt, &c.ExpiresAt)
 			c.Service = sv
 			c.normalize()
 			return h, err

@@ -17,11 +17,13 @@ import (
 
 type Teams struct {
 	DashboardURL string
-	Client       *http.Client
+	// TicketURLTemplate links a ticket code without its own link (TICKET_URL_TEMPLATE).
+	TicketURLTemplate string
+	Client            *http.Client
 }
 
-func NewTeams(dashboardURL string) *Teams {
-	return &Teams{DashboardURL: dashboardURL, Client: &http.Client{Timeout: 10 * time.Second}}
+func NewTeams(dashboardURL, ticketURLTemplate string) *Teams {
+	return &Teams{DashboardURL: dashboardURL, TicketURLTemplate: ticketURLTemplate, Client: &http.Client{Timeout: 10 * time.Second}}
 }
 
 // LogWebhook is a special TEAMS_WEBHOOK_URL value for local development: instead of posting to
@@ -62,7 +64,7 @@ func (t *Teams) Notify(ctx context.Context, webhookURL string, ev patok.Event) {
 
 func (t *Teams) message(ev patok.Event) map[string]any {
 	title, color, facts := describe(ev)
-	_, ticketURL := ticketOf(ev)
+	ticketURL := t.ticketHref(ev)
 
 	body := []any{
 		map[string]any{"type": "TextBlock", "text": title, "weight": "Bolder", "size": "Medium", "wrap": true, "color": color},
@@ -77,8 +79,8 @@ func (t *Teams) message(ev patok.Event) map[string]any {
 		actions = append(actions, map[string]any{"type": "Action.OpenUrl", "title": "Lihat pipeline", "url": ev.PipelineURL})
 	}
 	if ticketURL != "" {
-		title := "Buka tiket"
-		if patok.IsPlannerURL(ticketURL) {
+		title := "Buka tiket " + patok.TicketLabel(ev.Claim.Ticket, "")
+		if ev.Claim.Ticket == "" && patok.IsPlannerURL(ticketURL) {
 			title = "Buka task Planner"
 		}
 		actions = append(actions, map[string]any{"type": "Action.OpenUrl", "title": title, "url": ticketURL})
@@ -102,16 +104,23 @@ func (t *Teams) message(ev patok.Event) map[string]any {
 	}
 }
 
-// ticketOf returns the claim's ticket for the events that are about one person's work.
-func ticketOf(ev patok.Event) (label, link string) {
-	if ev.Claim == nil || ev.Claim.Ticket == "" {
-		return "", ""
+// ticketLabel is the claim's ticket for the events that are about one person's work.
+func ticketLabel(ev patok.Event) string {
+	if ev.Claim == nil {
+		return ""
 	}
 	switch ev.Kind {
-	case patok.EventClaimed, patok.EventExpiring, patok.EventStillHeld, patok.EventMerged, patok.EventForced:
-		return patok.TicketLabel(ev.Claim.Ticket)
+	case patok.EventClaimed, patok.EventTransfer, patok.EventExpiring, patok.EventStillHeld, patok.EventMerged, patok.EventForced:
+		return patok.TicketLabel(ev.Claim.Ticket, ev.Claim.TicketURL)
 	}
-	return "", ""
+	return ""
+}
+
+func (t *Teams) ticketHref(ev patok.Event) string {
+	if ticketLabel(ev) == "" {
+		return ""
+	}
+	return patok.TicketHref(ev.Claim.Ticket, ev.Claim.TicketURL, t.TicketURLTemplate)
 }
 
 func fact(title, value string) map[string]string {
@@ -120,7 +129,7 @@ func fact(title, value string) map[string]string {
 
 func describe(ev patok.Event) (title, color string, facts []map[string]string) {
 	title, color, facts = describeEvent(ev)
-	if label, _ := ticketOf(ev); label != "" {
+	if label := ticketLabel(ev); label != "" {
 		facts = append(facts, fact("Tiket", label))
 	}
 	return title, color, facts
@@ -160,6 +169,12 @@ func describeEvent(ev patok.Event) (title, color string, facts []map[string]stri
 			t = fmt.Sprintf("✅ %s dilepas paksa oleh @%s (sebelumnya @%s)", scope, ev.Actor, ev.Claim.Username)
 		}
 		return t, "Good", nil
+	case patok.EventTransfer:
+		t := fmt.Sprintf("🤝 @%s menyerahkan %s ke @%s", ev.From, scope, ev.Actor)
+		if ev.By != "" {
+			t = fmt.Sprintf("🤝 %s diserahkan dari @%s ke @%s oleh admin @%s", scope, ev.From, ev.Actor, ev.By)
+		}
+		return t, "Accent", []map[string]string{fact("Sampai", until())}
 	case patok.EventQueueTurn:
 		// Ref carries the scope the person waited for ("dev-003 (payment-svc)").
 		return fmt.Sprintf("🔔 @%s, %s sudah kosong dan kamu antrean pertama. Claim sekarang di Patok (giliranmu %d menit).",

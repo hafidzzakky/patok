@@ -1,3 +1,4 @@
+import { ticketOf, type Ticket } from './Ticket'
 import type { Claim, Environment, User } from '../api/types'
 import { remaining } from '../lib/time'
 
@@ -38,8 +39,8 @@ export interface Session {
   startedAt: string
   source: Claim['source']
   branches: string[]
-  /** The session's ticket ('' when none). */
-  ticket: string
+  /** The session's ticket (shared by its claims). */
+  ticket: Ticket
 }
 
 export function sessions(claims: Claim[]): Session[] {
@@ -54,17 +55,27 @@ export function sessions(claims: Claim[]): Session[] {
     return {
       username: cs[0].username,
       claims: cs,
-      names: cs.map((c) => (c.wholeEnv ? 'seluruh env' : c.service?.name ?? '—')),
+      names: cs.map((c) => (c.wholeEnv ? 'seluruh env' : claimName(c))),
       members: [...new Set(cs.flatMap((c) => c.members))],
       expiresAt,
       timed: timed.length > 0,
       startedAt: cs.reduce((m, c) => (c.startedAt < m ? c.startedAt : m), cs[0].startedAt),
       source: cs.every((c) => c.source === 'ci') ? 'ci' : 'web',
       branches: [...new Set(cs.map((c) => c.branch).filter(Boolean))],
-      ticket: cs.find((c) => c.ticket)?.ticket ?? '',
+      ticket: ticketOf(cs.find((c) => c.ticket || c.ticketUrl) ?? cs[0]),
     }
   })
 }
+
+/** What a claim covers: its service, or "Frontend" for an FE claim that names none. */
+export const claimName = (c: Claim) => c.service?.name ?? (c.lane === 'fe' ? 'Frontend' : '—')
+export const isFE = (c: Claim) => !c.wholeEnv && (c.lane === 'fe' || c.service?.kind === 'fe')
+/** The claim's lane for its BE/FE chip; nothing for a whole-env claim. */
+export const laneOf = (c: Claim): 'be' | 'fe' | undefined => (c.wholeEnv ? undefined : isFE(c) ? 'fe' : 'be')
+
+/** The claim holding the env's frontend lane (FE is one per env), if any. */
+export const feClaim = (env: Environment) =>
+  env.claims.find(isFE)
 
 export const sessionExpiring = (s: Session, now: number) => !!s.expiresAt && remaining(s.expiresAt, now) <= EXPIRING_MINUTES
 export const sessionCanDeploy = (s: Session, me: User) => s.claims.some((c) => canDeploy(c, me))

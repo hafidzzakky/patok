@@ -54,6 +54,7 @@ export function Segmented<T extends string>({ options, value, onChange, label, c
       )}
       {options.map((o) => (
         <button
+          type="button"
           key={o.value}
           ref={(el) => {
             if (el) refs.current.set(o.value, el)

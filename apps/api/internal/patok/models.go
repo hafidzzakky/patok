@@ -41,14 +41,18 @@ type QueueEntry struct {
 	ID        int64       `json:"id"`
 	Env       string      `json:"env"`
 	WholeEnv  bool        `json:"wholeEnv"`
+	FE        bool        `json:"fe"` // waits for the env's frontend lane
 	Service   *ServiceRef `json:"service"`
 	Username  string      `json:"username"`
 	CreatedAt time.Time   `json:"createdAt"`
 	Position  int         `json:"position"` // 1 = next in line for this target
 }
 
-// Scope is "dev-003" or "dev-003 (payment-svc)".
+// Scope is "dev-003", "dev-003 (Frontend)" or "dev-003 (payment-svc)".
 func (q *QueueEntry) Scope() string {
+	if q.FE {
+		return q.Env + " (Frontend)"
+	}
 	if q.WholeEnv || q.Service == nil {
 		return q.Env
 	}
@@ -56,14 +60,17 @@ func (q *QueueEntry) Scope() string {
 }
 
 type Claim struct {
-	ID            int64       `json:"id"`
-	Env           string      `json:"env"`
-	WholeEnv      bool        `json:"wholeEnv"` // true: locks the whole env; false: only Service
+	ID       int64  `json:"id"`
+	Env      string `json:"env"`
+	WholeEnv bool   `json:"wholeEnv"` // true: locks the whole env; false: only Service
+	// Lane: "be" (one claim per service), "fe" (one per env, Service optional) or "" (whole env).
+	Lane          string      `json:"lane"`
 	Service       *ServiceRef `json:"service"`
 	Username      string      `json:"username"`
 	Branch        string      `json:"branch"`
 	Purpose       string      `json:"purpose"`
-	Ticket        string      `json:"ticket"`
+	Ticket        string      `json:"ticket"`    // code shown on the card, e.g. ITSM-1234
+	TicketURL     string      `json:"ticketUrl"` // optional link (Planner task, ITSM page)
 	Source        string      `json:"source"`
 	Members       []string    `json:"members"` // other usernames allowed to deploy while held
 	StartedAt     time.Time   `json:"startedAt"`
@@ -71,6 +78,10 @@ type Claim struct {
 	Indefinite    bool        `json:"indefinite"`
 	ReleasedAt    *time.Time  `json:"releasedAt,omitempty"`
 	ReleaseReason *string     `json:"releaseReason,omitempty"`
+	// Handover: who passed this claim on (TransferredFrom), or who it was passed to (TransferredTo,
+	// with ReleaseReason "transferred").
+	TransferredFrom string `json:"transferredFrom,omitempty"`
+	TransferredTo   string `json:"transferredTo,omitempty"`
 }
 
 type Deployment struct {
@@ -148,10 +159,10 @@ func errForbidden(format string, a ...any) *Error {
 func ScopeOf(env string, claims []Claim) string {
 	var names []string
 	for _, c := range claims {
-		if c.WholeEnv || c.Service == nil {
+		if c.WholeEnv {
 			return env
 		}
-		names = append(names, c.Service.Name)
+		names = append(names, c.name())
 	}
 	if len(names) == 0 {
 		return env
@@ -161,10 +172,46 @@ func ScopeOf(env string, claims []Claim) string {
 
 // Scope is "dev-003" for a whole-env claim, or "dev-003 (payment-svc)" for a service claim.
 func (c *Claim) Scope(env string) string {
-	if c.WholeEnv || c.Service == nil {
+	if c.WholeEnv || (c.Service == nil && c.Lane != LaneFE) {
 		return env
 	}
-	return env + " (" + c.Service.Name + ")"
+	return env + " (" + c.name() + ")"
+}
+
+// name is the service a claim covers, or "Frontend" for an FE claim that names none.
+func (c *Claim) name() string {
+	if c.Service != nil {
+		return c.Service.Name
+	}
+	if c.Lane == LaneFE {
+		return "Frontend"
+	}
+	return "-"
+}
+
+const (
+	LaneBE = "be"
+	LaneFE = "fe"
+)
+
+// target is what a claim or queue entry is about: the whole env, the env's FE lane, or a service.
+type target struct {
+	whole     bool
+	fe        bool
+	serviceID int
+}
+
+// conflict returns the open claim that blocks t, if any: a whole-env claim blocks everything,
+// the FE lane holds one claim per env, and a service holds one claim.
+func conflict(open []Claim, t target) *Claim {
+	for i := range open {
+		c := &open[i]
+		if t.whole || c.WholeEnv || (t.fe && c.Lane == LaneFE) ||
+			(t.serviceID != 0 && c.Service != nil && c.Service.ID == t.serviceID) {
+			return c
+		}
+	}
+	return nil
 }
 
 func errHeld(env string, c *Claim) *Error {

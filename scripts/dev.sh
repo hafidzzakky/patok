@@ -64,6 +64,7 @@ common_env=(
   ADMIN_USERS="$ADMIN_USERS"
   TEAMS_WEBHOOK_URL="log"
   GITLAB_WEBHOOK_SECRET="dev-webhook-secret"
+  TICKET_URL_TEMPLATE="${TICKET_URL_TEMPLATE:-https://itsm.example.internal/browse/{code}}"
   TZ="${TZ:-Asia/Jakarta}"
 )
 

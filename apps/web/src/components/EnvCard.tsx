@@ -1,19 +1,22 @@
-import { useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'react'
-import { Link } from 'react-router-dom'
+import { useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
 import { useExtend, useRelease, useSessionExtend, useSessionRelease } from '../api/queries'
 import type { Environment, User } from '../api/types'
 import { ago, clock, formatDuration, formatShort, remaining } from '../lib/time'
 import { Avatar } from './Avatar'
 import { Topo, Watermark } from './CardOrnaments'
 import { useChanged } from '../lib/motion'
-import { AlertIcon, BranchIcon, ClockIcon, ExternalIcon, LockIcon, PlusIcon, RocketIcon, ServerIcon, TicketIcon, UnlockIcon, UsersIcon } from './icons'
+import { AlertIcon, BranchIcon, ClockIcon, ExternalIcon, LockIcon, PlusIcon, RocketIcon, ServerIcon, UnlockIcon, UsersIcon } from './icons'
+import { KindBadge } from './KindBadge'
 import { QueueButton } from './QueueButton'
-import { TicketLink, ticketInfo } from './Ticket'
+import { TicketField, TicketLink, hasTicket, ticketOf } from './Ticket'
 import {
   canDeploy,
   dirtyServices,
   envStatus,
   holds,
+  isFE,
+  laneOf,
   scopeName as scopeOf,
   serviceClaims,
   sessionCanDeploy,
@@ -50,6 +53,9 @@ export function EnvCard({ env, me, now, onClaim }: Props) {
   const claim = wholeClaim(env)
   const services = serviceClaims(env)
   const held = sessions(services)
+  // My own session here: I can add or change its ticket right from the card.
+  const myHeld = held.find((x) => x.username.toLowerCase() === me.username.toLowerCase())
+  const [editingTicket, setEditingTicket] = useState(false)
   const mySession = held.find((x) => x.username.toLowerCase() === me.username.toLowerCase())
   const sExtend = useSessionExtend()
   const sRelease = useSessionRelease()
@@ -62,6 +68,17 @@ export function EnvCard({ env, me, now, onClaim }: Props) {
     status === 'mine' && claim && !mine ? 'Timmu' : status === 'mine' && !claim ? 'Service-mu' : undefined
   const deploy = env.lastDeployment
   const toast = useToast()
+  const navigate = useNavigate()
+  // The whole card opens the env's detail page, except clicks on its own controls (buttons, links,
+  // the ticket editor), clicks from portals rendered inside it, and drags that select text.
+  const openDetail = (e: MouseEvent<HTMLElement>) => {
+    const t = e.target as HTMLElement
+    if (!e.currentTarget.contains(t)) return
+    if (t.closest('a, button, input, textarea, select, label, summary, [role="button"], [contenteditable]')) return
+    if (window.getSelection()?.toString()) return
+    if (e.metaKey || e.ctrlKey || e.button === 1) window.open(`/env/${env.name}`, '_blank')
+    else navigate(`/env/${env.name}`)
+  }
   // Flash once when the holders change (claimed, released, or a teammate's change arriving by refetch).
   const flash = useChanged(`${env.claims.map((c) => c.id).join(',') || 'free'}:${env.active}`)
   const scopeName = claim ? claim.service ? `${env.name} (${claim.service.name})` : env.name : env.name
@@ -89,7 +106,8 @@ export function EnvCard({ env, me, now, onClaim }: Props) {
     <article
       ref={cardRef}
       data-status={status}
-      className={`surface env-card card-lift card h-full min-w-0 ${status === 'inactive' ? 'opacity-60' : ''} ${
+      onClick={openDetail}
+      className={`surface env-card card-lift card h-full min-w-0 cursor-pointer ${status === 'inactive' ? 'opacity-60' : ''} ${
         flash ? 'state-flash' : ''
       }`}
       style={{ '--flash': STATUS[status].flash, '--tint': STATUS[status].flash } as CSSProperties}
@@ -154,9 +172,9 @@ export function EnvCard({ env, me, now, onClaim }: Props) {
                   <Truncate text={`@${claim.members.join(', @')}`} className="text-base-content/80" />
                 </Row>
               )}
-              {claim.ticket && (
+              {(hasTicket(ticketOf(claim)) || mine) && (
                 <div className="flex min-w-0">
-                  <TicketLink ticket={claim.ticket} />
+                  <TicketField env={env.name} holder={claim.username} ticket={ticketOf(claim)} canEdit={mine} />
                 </div>
               )}
               {claim.purpose && (
@@ -173,13 +191,21 @@ export function EnvCard({ env, me, now, onClaim }: Props) {
                   <li key={x.username} className="flex min-w-0 items-center gap-2.5 text-sm">
                     <Avatar username={x.username} size="sm" ring={sessionCanDeploy(x, me) ? 'bg-primary' : undefined} />
                     <div className="min-w-0 flex-1">
-                      <Truncate text={x.names.join(', ')} className="font-medium" />
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <Truncate text={x.names.join(', ')} className="font-medium" />
+                        {x.claims.some((c) => laneOf(c) === 'be') && <KindBadge kind="be" />}
+                        {x.claims.some(isFE) && <KindBadge kind="fe" />}
+                      </div>
                       <Truncate
                         text={`@${x.username}${x.branches.length ? ` · ${x.branches.join(', ')}` : ''}`}
                         className="text-xs text-base-content/55"
                       />
+                      {hasTicket(x.ticket) && x !== myHeld && (
+                        <div className="mt-1 flex min-w-0">
+                          <TicketLink ticket={x.ticket} compact />
+                        </div>
+                      )}
                     </div>
-                    {x.ticket && <SessionTicket ticket={x.ticket} />}
                     <span
                       className={`tabular shrink-0 text-xs ${sessionExpiring(x, now) ? 'font-medium text-warning' : 'text-base-content/55'}`}
                       title={x.expiresAt ? `s/d ${clock(x.expiresAt)}` : 'tanpa batas waktu'}
@@ -189,6 +215,12 @@ export function EnvCard({ env, me, now, onClaim }: Props) {
                   </li>
                 ))}
               </ul>
+              {myHeld && (
+                <div className="flex min-w-0 items-center gap-1.5 text-xs text-base-content/55">
+                  {!editingTicket && <span className="shrink-0">Tiketmu:</span>}
+                  <TicketField env={env.name} holder={myHeld.username} ticket={myHeld.ticket} canEdit onEditing={setEditingTicket} />
+                </div>
+              )}
               {held.length > 3 && (
                 <Link to={`/env/${env.name}`} className="text-xs text-primary hover:underline">
                   +{held.length - 3} orang lainnya
@@ -367,17 +399,3 @@ export function EnvCard({ env, me, now, onClaim }: Props) {
   )
 }
 
-/** Compact ticket link for a session row on the card: just the icon, the label in the tooltip. */
-function SessionTicket({ ticket }: { ticket: string }) {
-  const { label, href } = ticketInfo(ticket)
-  const cls = 'grid size-6 shrink-0 place-items-center rounded-full text-base-content/45'
-  return href ? (
-    <a href={href} target="_blank" rel="noopener noreferrer" title={label} aria-label={`Buka ${label}`} className={`${cls} hover:bg-base-200 hover:text-primary`}>
-      <TicketIcon width={14} height={14} />
-    </a>
-  ) : (
-    <span className={cls} title={label}>
-      <TicketIcon width={14} height={14} />
-    </span>
-  )
-}

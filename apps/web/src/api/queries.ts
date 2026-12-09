@@ -135,6 +135,14 @@ export function useSessionRelease() {
   )
 }
 
+/** Hands holder's claims in env (all, or claimIds) to `to`; durationMinutes 0 keeps the time left. */
+export function useSessionTransfer() {
+  return useClaimMutation(
+    ({ name, ...body }: { name: string; holder: string; to: string; claimIds?: number[]; durationMinutes: number }) =>
+      post<Claim[]>(sessionUrl(name, 'transfer'), body),
+  )
+}
+
 export function useSessionMembers() {
   return useClaimMutation(({ name, holder, members }: { name: string; holder?: string; members: string[] }) =>
     put<Claim[]>(sessionUrl(name, 'members'), { holder, members }),
@@ -142,8 +150,8 @@ export function useSessionMembers() {
 }
 
 export function useSessionTicket() {
-  return useClaimMutation(({ name, holder, ticket }: { name: string; holder?: string; ticket: string }) =>
-    put<Claim[]>(sessionUrl(name, 'ticket'), { holder, ticket }),
+  return useClaimMutation(({ name, holder, ticket, ticketUrl }: { name: string; holder?: string; ticket: string; ticketUrl: string }) =>
+    put<Claim[]>(sessionUrl(name, 'ticket'), { holder, ticket, ticketUrl }),
   )
 }
 
@@ -169,8 +177,8 @@ export function useUpdateMembers() {
 // ---------------------------------------------------------------- queue
 
 export function useJoinQueue() {
-  return useClaimMutation(({ name, serviceId, wholeEnv }: { name: string; serviceId?: number; wholeEnv?: boolean }) =>
-    post<QueueEntry>(`/api/environments/${encodeURIComponent(name)}/queue`, { serviceId, wholeEnv }),
+  return useClaimMutation(({ name, serviceId, wholeEnv, lane }: { name: string; serviceId?: number; wholeEnv?: boolean; lane?: 'fe' }) =>
+    post<QueueEntry>(`/api/environments/${encodeURIComponent(name)}/queue`, { serviceId, wholeEnv, lane }),
   )
 }
 

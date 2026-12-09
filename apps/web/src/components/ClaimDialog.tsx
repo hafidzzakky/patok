@@ -8,8 +8,8 @@ import { BranchCombobox, PeoplePicker } from './Pickers'
 import { KIND_LABEL } from './KindBadge'
 import { QueueButton } from './QueueButton'
 import { Segmented } from './Segmented'
-import { canDeploy, scopeName, serviceClaims, sessions, wholeClaim } from './status'
-import { ticketError, ticketInfo } from './Ticket'
+import { canDeploy, feClaim, scopeName, serviceClaims, sessions, wholeClaim } from './status'
+import { NO_TICKET, TicketInputs, hasTicket, ticketError, ticketInfo, type Ticket } from './Ticket'
 import { useToast } from './Toast'
 import { Truncate } from './Truncate'
 
@@ -24,7 +24,7 @@ interface Props {
   onClose: () => void
 }
 
-type Scope = 'service' | 'env'
+type Scope = 'be' | 'fe' | 'env'
 
 function Field({ icon, label, children, hint }: { icon?: ReactNode; label: ReactNode; children: ReactNode; hint?: ReactNode }) {
   return (
@@ -47,26 +47,28 @@ export function ClaimDialog({ env: opened, me, policy, onClose }: Props) {
   const claim = useClaim()
   const toast = useToast()
   const services = useServices(env?.group)
-  const [scope, setScope] = useState<Scope>('service')
+  const [scope, setScope] = useState<Scope>('be')
   const [picked, setPicked] = useState<number[]>([])
   const [envServiceId, setEnvServiceId] = useState(0)
+  const [feServiceId, setFeServiceId] = useState(0)
   const [minutes, setMinutes] = useState(policy.defaultClaimMinutes)
   const [branch, setBranch] = useState('')
   const [purpose, setPurpose] = useState('')
-  const [ticket, setTicket] = useState('')
+  const [ticket, setTicket] = useState<Ticket>(NO_TICKET)
   const [members, setMembers] = useState<string[]>([])
 
   useEffect(() => {
     const d = ref.current
     if (!d) return
     if (env) {
-      setScope('service')
+      setScope('be')
       setPicked([])
       setEnvServiceId(0)
+      setFeServiceId(0)
       setMinutes(policy.defaultClaimMinutes)
       setBranch('')
       setPurpose('')
-      setTicket('')
+      setTicket(NO_TICKET)
       setMembers([])
       claim.reset()
       d.showModal()
@@ -80,18 +82,27 @@ export function ClaimDialog({ env: opened, me, policy, onClose }: Props) {
   const taken = new Map(busy.map((c) => [c.service?.id, c]))
   const blockedWhole = env ? !!wholeClaim(env) || busy.length > 0 : false
   const list = services.data ?? []
-  // Without registered services, the only possible scope is the whole env.
-  const effectiveScope: Scope = list.length === 0 ? 'env' : blockedWhole ? 'service' : scope
-  const chosen = list.filter((s) => picked.includes(s.id))
-  // BE devs pick several services, FE usually one: group the list by type when both are there.
-  const groups = (['be', 'fe', 'other'] as ServiceKind[])
-    .map((k) => ({ kind: k, items: list.filter((s) => (s.kind ?? 'other') === k) }))
+  // A whole-env claim cannot sit next to service claims: fall back to Backend.
+  const effectiveScope: Scope = scope === 'env' && blockedWhole ? 'be' : scope
+  // Backend: several services, one claim each. Frontend: one per env, whichever FE project.
+  const beList = list.filter((s) => s.kind !== 'fe')
+  const feList = list.filter((s) => s.kind === 'fe')
+  const chosen = beList.filter((s) => picked.includes(s.id))
+  const groups = (['be', 'other'] as ServiceKind[])
+    .map((k) => ({ kind: k, items: beList.filter((s) => (s.kind ?? 'other') === k) }))
     .filter((g) => g.items.length > 0)
+  const fe = env ? feClaim(env) : undefined
+  const feService = feList.length === 1 ? feList[0] : feList.find((s) => s.id === feServiceId)
+  const feReady = !fe && (feList.length <= 1 || !!feService)
   // My other service claims here: new ones join them (shared members and end time).
   const mySession = sessions(busy).find((x) => x.username.toLowerCase() === me.username.toLowerCase())
-  const joining = effectiveScope === 'service' && !!mySession
+  const joining = effectiveScope !== 'env' && !!mySession
   const branchProject =
-    effectiveScope === 'env' ? list.find((s) => s.id === envServiceId)?.project : chosen[0]?.project
+    effectiveScope === 'env'
+      ? list.find((s) => s.id === envServiceId)?.project
+      : effectiveScope === 'fe'
+        ? feService?.project
+        : chosen[0]?.project
 
   const presets = Array.from(new Set([...PRESETS, policy.defaultClaimMinutes]))
     .filter((m) => m <= policy.maxClaimMinutes)
@@ -102,9 +113,10 @@ export function ClaimDialog({ env: opened, me, policy, onClose }: Props) {
   if (joining && mySession?.expiresAt) untilMs = Math.max(untilMs, new Date(mySession.expiresAt).getTime())
   const until = new Date(untilMs).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
   const ticketErr = ticketError(ticket)
-  const ready = (effectiveScope === 'env' || chosen.length > 0) && !ticketErr
+  const ready =
+    (effectiveScope === 'env' || (effectiveScope === 'fe' ? feReady : chosen.length > 0)) && !ticketErr
   // Joining my session keeps its ticket unless I type a new one.
-  const sessionTicket = joining ? mySession?.ticket ?? '' : ''
+  const sessionTicket = joining && mySession && hasTicket(mySession.ticket) ? mySession.ticket : null
 
   function toggle(id: number) {
     setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]))
@@ -119,16 +131,19 @@ export function ClaimDialog({ env: opened, me, policy, onClose }: Props) {
         name: env.name,
         ...(effectiveScope === 'env'
           ? { wholeEnv: true, serviceId: envServiceId || undefined }
-          : { wholeEnv: false, serviceIds: picked }),
+          : effectiveScope === 'fe'
+            ? { wholeEnv: false, lane: 'fe' as const, serviceIds: feService ? [feService.id] : [] }
+            : { wholeEnv: false, lane: 'be' as const, serviceIds: picked }),
         ...(indefinite ? { indefinite: true } : { durationMinutes: minutes }),
         branch,
         purpose,
-        ticket: ticket.trim(),
+        ticket: ticket.code.trim(),
+        ticketUrl: ticket.url.trim(),
         members,
       },
       {
         onSuccess: (cs) => {
-          const target = scopeName(env.name, effectiveScope === 'env' ? [] : cs.map((c) => c.service?.name ?? ''))
+          const target = scopeName(env.name, effectiveScope === 'env' ? [] : cs.map((c) => c.service?.name ?? 'Frontend'))
           const exp = cs[0]?.expiresAt
           toast(exp ? `${target} di-claim sampai ${clock(exp)}` : `${target} di-claim tanpa batas waktu`)
           onClose()
@@ -147,7 +162,9 @@ export function ClaimDialog({ env: opened, me, policy, onClose }: Props) {
           <p className="text-sm text-base-content/60">
             {effectiveScope === 'env'
               ? 'Seluruh env terkunci: orang lain tidak bisa deploy apa pun ke sini.'
-              : 'Hanya service yang kamu pilih yang terkunci; service lain di env ini tetap bisa dipakai orang lain.'}
+              : effectiveScope === 'fe'
+                ? 'Frontend env ini jadi milikmu: FE hanya satu per env, jadi orang lain tidak bisa claim FE. Backend tetap bisa dipakai.'
+                : 'Hanya service BE yang kamu pilih yang terkunci; service lain di env ini tetap bisa dipakai orang lain.'}
           </p>
         </div>
 
@@ -165,96 +182,161 @@ export function ClaimDialog({ env: opened, me, policy, onClose }: Props) {
           </div>
         )}
 
-        {list.length > 0 && (
-          <Field icon={<LockIcon width={14} height={14} />} label="Yang dikunci">
-            <Segmented
-              label="Yang dikunci"
-              fill
-              value={effectiveScope}
-              onChange={(v) => setScope(v)}
-              options={[
-                { value: 'service', label: 'Per service' },
-                { value: 'env', label: 'Seluruh env', title: blockedWhole ? 'Ada service yang sedang dipakai' : undefined },
-              ]}
-            />
-            {blockedWhole && scope === 'env' && (
-              <p className="text-xs text-warning">Seluruh env tidak bisa dikunci selama ada service yang dipakai.</p>
-            )}
-          </Field>
-        )}
+        <Field icon={<LockIcon width={14} height={14} />} label="Yang di-claim">
+          <Segmented
+            label="Yang di-claim"
+            fill
+            value={effectiveScope}
+            onChange={(v) => setScope(v)}
+            options={[
+              { value: 'be', label: 'Backend' },
+              { value: 'fe', label: 'Frontend', title: fe ? `Frontend dipakai @${fe.username}` : undefined },
+              { value: 'env', label: 'Seluruh env', title: blockedWhole ? 'Ada service yang sedang dipakai' : undefined },
+            ]}
+          />
+          {blockedWhole && scope === 'env' && (
+            <p className="text-xs text-warning">Seluruh env tidak bisa dikunci selama ada service yang dipakai.</p>
+          )}
+        </Field>
 
-        {effectiveScope === 'service' ? (
+        {effectiveScope === 'be' && (
           <Field
             icon={<ServerIcon width={14} height={14} />}
             label={
               <>
-                Service <span className="font-normal text-base-content/50">· boleh lebih dari satu</span>
+                Service BE <span className="font-normal text-base-content/50">· boleh lebih dari satu</span>
               </>
             }
-            hint="Project GitLab yang akan kamu deploy. Fitur lintas service? Pilih semuanya sekaligus."
+            hint={beList.length > 0 ? 'Project GitLab yang akan kamu deploy. Fitur lintas service? Pilih semuanya sekaligus.' : undefined}
           >
-            <div className="space-y-3">
-              {groups.map((g) => (
-                <div key={g.kind}>
-                  {groups.length > 1 && (
-                    <p className="mb-1.5 text-xs font-medium text-base-content/50">{KIND_LABEL[g.kind]}</p>
-                  )}
-                  <ul className="grid grid-cols-1 gap-1.5 sm:grid-cols-2" aria-label={`Pilih service ${KIND_LABEL[g.kind]}`}>
-                    {g.items.map((s) => (
-                      <ServiceTile
-                        key={s.id}
-                        service={s}
-                        holder={taken.get(s.id)?.username}
-                        on={picked.includes(s.id)}
-                        onToggle={() => toggle(s.id)}
-                        queue={
-                          env && taken.get(s.id) && !canDeploy(taken.get(s.id)!, me) ? (
-                            <QueueButton
-                              env={env}
-                              me={me}
-                              serviceId={s.id}
-                              label={`${env.name} (${s.name})`}
-                              className="btn btn-ghost btn-xs h-7 shrink-0 gap-1 px-2 font-normal text-base-content/70"
-                            />
-                          ) : null
-                        }
-                      />
-                    ))}
-                  </ul>
-                </div>
-              ))}
-            </div>
-          </Field>
-        ) : (
-          list.length > 0 && (
-            <Field
-              icon={<ServerIcon width={14} height={14} />}
-              label="Service (opsional)"
-              hint="Hanya sebagai keterangan dan untuk mencari branch; seluruh env tetap terkunci."
-            >
-              <select
-                className="select w-full"
-                value={envServiceId}
-                onChange={(e) => {
-                  setEnvServiceId(Number(e.target.value))
-                  setBranch('')
-                }}
-              >
-                <option value={0}>— Tanpa service —</option>
-                {list.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name} — {s.project}
-                  </option>
+            {beList.length === 0 ? (
+              <p className="rounded-field bg-base-200/60 px-3 py-2.5 text-sm text-base-content/65">
+                Belum ada service BE terdaftar di group ini. Minta admin menambahkannya di halaman Admin, atau claim seluruh env.
+              </p>
+            ) : (
+              <div className="space-y-3">
+                {groups.map((g) => (
+                  <div key={g.kind}>
+                    {groups.length > 1 && (
+                      <p className="mb-1.5 text-xs font-medium text-base-content/50">{KIND_LABEL[g.kind]}</p>
+                    )}
+                    <ul className="grid grid-cols-1 gap-1.5 sm:grid-cols-2" aria-label={`Pilih service ${KIND_LABEL[g.kind]}`}>
+                      {g.items.map((s) => (
+                        <ServiceTile
+                          key={s.id}
+                          service={s}
+                          holder={taken.get(s.id)?.username}
+                          on={picked.includes(s.id)}
+                          onToggle={() => toggle(s.id)}
+                          queue={
+                            env && taken.get(s.id) && !canDeploy(taken.get(s.id)!, me) ? (
+                              <QueueButton
+                                env={env}
+                                me={me}
+                                serviceId={s.id}
+                                label={`${env.name} (${s.name})`}
+                                className="btn btn-ghost btn-xs h-7 shrink-0 gap-1 px-2 font-normal text-base-content/70"
+                              />
+                            ) : null
+                          }
+                        />
+                      ))}
+                    </ul>
+                  </div>
                 ))}
-              </select>
-            </Field>
-          )
+              </div>
+            )}
+          </Field>
         )}
-        {list.length === 0 && (
-          <p className="text-xs text-base-content/60">
-            Belum ada service terdaftar di group ini, jadi claim berlaku untuk seluruh env. Service otomatis terdaftar
-            saat pertama kali di-deploy lewat pipeline, atau bisa ditambah admin.
-          </p>
+
+        {effectiveScope === 'fe' && (
+          <Field
+            icon={<ServerIcon width={14} height={14} />}
+            label={
+              <>
+                Frontend <span className="font-normal text-base-content/50">· satu per env</span>
+              </>
+            }
+          >
+            {fe && env ? (
+              <div role="note" className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 rounded-field border border-warning/30 bg-warning/8 px-3 py-2.5 text-sm">
+                <Avatar username={fe.username} size="sm" />
+                <p className="min-w-0 flex-1 basis-48 text-base-content/80">
+                  {canDeploy(fe, me) ? (
+                    <>
+                      Frontend {env.name} dipegang <span className="font-medium">@{fe.username}</span>
+                      {fe.username.toLowerCase() === me.username.toLowerCase() ? ' (kamu)' : ', dan kamu anggota timnya'}: langsung deploy saja.
+                    </>
+                  ) : (
+                    <>
+                      Frontend {env.name} sedang dipakai <span className="font-medium">@{fe.username}</span>
+                      {fe.service ? ` (${fe.service.name})` : ''}
+                      {fe.expiresAt ? ` sampai ${clock(fe.expiresAt)}` : ' tanpa batas waktu'}. FE hanya satu per env.
+                    </>
+                  )}
+                </p>
+                {!canDeploy(fe, me) && (
+                  <QueueButton
+                    env={env}
+                    me={me}
+                    fe
+                    label={`${env.name} (Frontend)`}
+                    className="btn btn-sm h-8 shrink-0 gap-1.5 border-base-300 bg-base-100 font-medium"
+                  />
+                )}
+              </div>
+            ) : feList.length > 1 ? (
+              <ul className="grid grid-cols-1 gap-1.5 sm:grid-cols-2" aria-label="Pilih project frontend">
+                {feList.map((s) => (
+                  <ServiceTile
+                    key={s.id}
+                    service={s}
+                    radio
+                    on={feServiceId === s.id}
+                    onToggle={() => {
+                      setFeServiceId(s.id)
+                      setBranch('')
+                    }}
+                    queue={null}
+                  />
+                ))}
+              </ul>
+            ) : (
+              <p className="rounded-field bg-base-200/60 px-3 py-2.5 text-sm text-base-content/65">
+                {feList.length === 1 ? (
+                  <>
+                    Project: <span className="font-mono text-[13px] text-base-content/80">{feList[0].project}</span>
+                  </>
+                ) : (
+                  'Belum ada project FE terdaftar; claim tetap mengunci frontend env ini.'
+                )}
+              </p>
+            )}
+          </Field>
+        )}
+
+        {effectiveScope === 'env' && list.length > 0 && (
+          <Field
+            icon={<ServerIcon width={14} height={14} />}
+            label="Service (opsional)"
+            hint="Hanya sebagai keterangan dan untuk mencari branch; seluruh env tetap terkunci."
+          >
+            <select
+              className="select w-full"
+              value={envServiceId}
+              onChange={(e) => {
+                setEnvServiceId(Number(e.target.value))
+                setBranch('')
+              }}
+            >
+              <option value={0}>— Tanpa service —</option>
+              {list.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name} — {s.project}
+                </option>
+              ))}
+            </select>
+          </Field>
         )}
 
         {joining && mySession && (
@@ -333,21 +415,14 @@ export function ClaimDialog({ env: opened, me, policy, onClose }: Props) {
           hint={
             ticketErr ? (
               <span className="text-error">{ticketErr}</span>
-            ) : sessionTicket && !ticket.trim() ? (
-              <>Ikut tiket sesimu: <span className="font-medium">{ticketInfo(sessionTicket).label}</span>. Isi untuk menggantinya.</>
+            ) : sessionTicket && !hasTicket(ticket) ? (
+              <>Ikut tiket sesimu: <span className="font-mono font-medium">{ticketInfo(sessionTicket).label}</span>. Isi untuk menggantinya.</>
             ) : (
-              <>Di Planner: buka task → <span className="font-medium">⋯</span> → <span className="font-medium">Salin link ke tugas</span>. Tampil di kartu dan notifikasi Teams.</>
+              <>Kode tampil di kartu dan notifikasi Teams; semua orang bisa klik untuk membuka tiketnya. Link task Planner: ⋯ → Salin link ke tugas.</>
             )
           }
         >
-          <input
-            className={`input w-full ${ticketErr ? 'input-error' : ''}`}
-            value={ticket}
-            onChange={(e) => setTicket(e.target.value)}
-            placeholder="Tempel link task Planner, atau ID seperti MIN-123"
-            inputMode="url"
-            autoComplete="off"
-          />
+          <TicketInputs value={ticket} onChange={setTicket} />
         </Field>
 
         <Field label={<>Keperluan {indefinite && <span className="text-warning">*</span>}</>}>
@@ -403,9 +478,11 @@ function ServiceTile({
   on,
   onToggle,
   queue,
+  radio = false,
 }: {
   service: AppService
   holder?: string
+  radio?: boolean
   on: boolean
   onToggle: () => void
   queue: ReactNode
@@ -422,8 +499,9 @@ function ServiceTile({
         }`}
       >
         <input
-          type="checkbox"
-          className="checkbox checkbox-sm checkbox-primary"
+          type={radio ? 'radio' : 'checkbox'}
+          name={radio ? 'fe-service' : undefined}
+          className={radio ? 'radio radio-sm radio-primary' : 'checkbox checkbox-sm checkbox-primary'}
           checked={on}
           disabled={!!holder}
           onChange={onToggle}

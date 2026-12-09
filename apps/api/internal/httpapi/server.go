@@ -55,6 +55,7 @@ func New(svc *patok.Service, a *auth.Auth, gl *gitlab.Client, db *pgxpool.Pool, 
 	// A session is everything one person holds in an env (several services, usually).
 	api.Post("/environments/:name/session/extend", s.sessionExtend)
 	api.Post("/environments/:name/session/release", s.sessionRelease)
+	api.Post("/environments/:name/session/transfer", s.sessionTransfer)
 	api.Put("/environments/:name/session/members", s.sessionMembers)
 	api.Put("/environments/:name/session/ticket", s.sessionTicket)
 	api.Post("/environments/:name/queue", s.joinQueue)
@@ -128,6 +129,7 @@ func (s *Server) me(c *fiber.Ctx) error {
 			"allowIndefinite":          p.AllowIndefinite,
 			"indefiniteReminderHours":  int(p.IndefiniteReminder.Hours()),
 			"baseBranches":             sortedKeys(p.BaseBranches),
+			"ticketUrlTemplate":        p.TicketURLTemplate,
 		},
 	})
 }
@@ -175,9 +177,11 @@ type claimBody struct {
 	ServiceIDs      []int    `json:"serviceIds"`
 	Holder          string   `json:"holder"` // session routes: whose session (default: me)
 	WholeEnv        bool     `json:"wholeEnv"`
+	Lane            string   `json:"lane"` // be | fe (claims and queue)
 	Branch          string   `json:"branch"`
 	Purpose         string   `json:"purpose"`
 	Ticket          string   `json:"ticket"`
+	TicketURL       string   `json:"ticketUrl"`
 	Members         []string `json:"members"`
 }
 
@@ -188,8 +192,8 @@ func (s *Server) claim(c *fiber.Ctx) error {
 	}
 	cl, err := s.svc.ClaimMany(c.Context(), auth.CurrentUser(c).Username, c.Params("name"), patok.ClaimInput{
 		Duration: time.Duration(b.DurationMinutes) * time.Minute, Indefinite: b.Indefinite,
-		ServiceID: b.ServiceID, ServiceIDs: b.ServiceIDs, WholeEnv: b.WholeEnv,
-		Branch: b.Branch, Purpose: b.Purpose, Ticket: b.Ticket, Members: b.Members, Source: "web",
+		ServiceID: b.ServiceID, ServiceIDs: b.ServiceIDs, WholeEnv: b.WholeEnv, Lane: b.Lane,
+		Branch: b.Branch, Purpose: b.Purpose, Ticket: b.Ticket, TicketURL: b.TicketURL, Members: b.Members, Source: "web",
 	})
 	if err != nil {
 		return err
@@ -283,6 +287,27 @@ func (s *Server) sessionRelease(c *fiber.Ctx) error {
 	return c.JSON(cl)
 }
 
+// sessionTransfer hands the holder's claims in env (all, or claimIds) to another person.
+func (s *Server) sessionTransfer(c *fiber.Ctx) error {
+	var b struct {
+		Holder          string  `json:"holder"`
+		To              string  `json:"to"`
+		ClaimIDs        []int64 `json:"claimIds"`
+		DurationMinutes int     `json:"durationMinutes"` // 0 = keep the remaining time
+	}
+	if err := c.BodyParser(&b); err != nil {
+		return bad("body tidak valid")
+	}
+	u := auth.CurrentUser(c)
+	cl, err := s.svc.TransferSession(c.Context(), u.Username, c.Params("name"), patok.TransferInput{
+		Holder: b.Holder, To: b.To, ClaimIDs: b.ClaimIDs, Duration: time.Duration(b.DurationMinutes) * time.Minute,
+	}, u.IsAdmin)
+	if err != nil {
+		return err
+	}
+	return c.JSON(cl)
+}
+
 func (s *Server) sessionMembers(c *fiber.Ctx) error {
 	var b struct {
 		Holder  string   `json:"holder"`
@@ -302,13 +327,14 @@ func (s *Server) sessionMembers(c *fiber.Ctx) error {
 func (s *Server) sessionTicket(c *fiber.Ctx) error {
 	var b struct {
 		Holder string `json:"holder"`
-		Ticket string `json:"ticket"`
+		Ticket    string `json:"ticket"`
+		TicketURL string `json:"ticketUrl"`
 	}
 	if err := c.BodyParser(&b); err != nil {
 		return bad("body tidak valid")
 	}
 	u := auth.CurrentUser(c)
-	cl, err := s.svc.UpdateSessionTicket(c.Context(), u.Username, c.Params("name"), b.Holder, b.Ticket, u.IsAdmin)
+	cl, err := s.svc.UpdateSessionTicket(c.Context(), u.Username, c.Params("name"), b.Holder, b.Ticket, b.TicketURL, u.IsAdmin)
 	if err != nil {
 		return err
 	}
@@ -322,7 +348,7 @@ func (s *Server) joinQueue(c *fiber.Ctx) error {
 	if err := c.BodyParser(&b); err != nil {
 		return bad("body tidak valid")
 	}
-	q, err := s.svc.JoinQueue(c.Context(), auth.CurrentUser(c).Username, c.Params("name"), b.ServiceID, b.WholeEnv)
+	q, err := s.svc.JoinQueue(c.Context(), auth.CurrentUser(c).Username, c.Params("name"), b.ServiceID, b.WholeEnv, b.Lane == patok.LaneFE)
 	if err != nil {
 		return err
 	}

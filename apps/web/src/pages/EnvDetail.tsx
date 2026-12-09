@@ -31,15 +31,19 @@ import {
   ServerIcon,
   LayersIcon,
   XIcon,
+  HandoffIcon,
 } from '../components/icons'
 import { KindBadge } from '../components/KindBadge'
 import { QueueButton } from '../components/QueueButton'
-import { TicketField, ticketInfo } from '../components/Ticket'
+import { TicketField, hasTicket, ticketInfo, ticketOf } from '../components/Ticket'
 import { Segmented } from '../components/Segmented'
+import { TransferDialog } from '../components/TransferDialog'
 import {
   canDeploy,
+  claimName,
   envStatus,
   holds,
+  laneOf,
   scopeName,
   serviceClaims,
   sessionCanDeploy,
@@ -184,9 +188,9 @@ function Hero({ env, me, now, onClaim }: { env: Environment; me: Me; now: number
                     <Truncate text={`${claim.service.name} · ${claim.service.project}`} className="text-base-content/80" />
                   </div>
                 )}
-                {(claim.ticket || canManage) && (
+                {(hasTicket(ticketOf(claim)) || canManage) && (
                   <div className="flex min-w-0 items-center">
-                    <TicketField env={env.name} holder={claim.username} ticket={claim.ticket} canEdit={canManage} />
+                    <TicketField env={env.name} holder={claim.username} ticket={ticketOf(claim)} canEdit={canManage} />
                   </div>
                 )}
                 {claim.purpose && <Truncate text={claim.purpose} lines={2} as="p" className="max-w-prose text-base-content/75" />}
@@ -283,14 +287,15 @@ function SessionRow({ env, session: x, me, now }: { env: Environment; session: S
   const scope = scopeName(env.name, x.names)
   const error = extend.error ?? release.error ?? one.error
   const several = x.claims.length > 1
+  const [handing, setHanding] = useState(false)
   return (
     <li className="px-3.5 py-3">
       <div className="flex min-w-0 items-start gap-3">
         <Avatar username={x.username} ring={sessionCanDeploy(x, me.user) ? 'bg-primary' : 'bg-info'} />
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-baseline gap-2">
-            <Truncate text={`@${x.username}`} className="font-medium" />
-            <span className="shrink-0 text-xs text-base-content/50">
+            <Truncate text={`@${x.username}`} className="max-w-[70%] shrink-0 font-medium" />
+            <span className="min-w-0 truncate text-xs text-base-content/50">
               {several ? `${x.claims.length} service` : '1 service'}
               {x.source === 'ci' ? ' · via CI' : ''}
             </span>
@@ -301,15 +306,16 @@ function SessionRow({ env, session: x, me, now }: { env: Environment; session: S
                 key={c.id}
                 className="flex max-w-full items-center gap-1 rounded-full border border-base-content/10 bg-base-100 py-0.5 pr-1 pl-2.5 text-[13px]"
               >
-                <Truncate text={c.service?.name ?? '—'} className="font-medium" />
+                <Truncate text={claimName(c)} className="font-medium" />
+                <KindBadge kind={laneOf(c)} />
                 {manage && several ? (
                   <button
                     className="grid size-5 shrink-0 place-items-center rounded-full text-base-content/40 hover:bg-error/10 hover:text-error"
-                    title={`Lepas ${c.service?.name} saja`}
-                    aria-label={`Lepas ${c.service?.name} saja`}
+                    title={`Lepas ${claimName(c)} saja`}
+                    aria-label={`Lepas ${claimName(c)} saja`}
                     disabled={one.isPending}
                     onClick={() => {
-                      const what = `${env.name} (${c.service?.name})`
+                      const what = `${env.name} (${claimName(c)})`
                       if (confirm(mine ? `Lepas ${what} saja?` : `Lepas paksa ${what} milik @${x.username}?`))
                         one.mutate({ id: c.id }, { onSuccess: () => toast(`${what} dilepas`) })
                     }}
@@ -327,7 +333,7 @@ function SessionRow({ env, session: x, me, now }: { env: Environment; session: S
             <Truncate text={x.branches.join(', ') || '—'} className="font-mono" />
             {x.members.length > 0 && <span className="shrink-0">· +{x.members.length} tim</span>}
           </div>
-          {(x.ticket || manage) && (
+          {(hasTicket(x.ticket) || manage) && (
             <div className="mt-1.5 flex min-w-0">
               <TicketField env={env.name} holder={x.username} ticket={x.ticket} canEdit={manage} />
             </div>
@@ -341,7 +347,7 @@ function SessionRow({ env, session: x, me, now }: { env: Environment; session: S
         </span>
       </div>
       {manage && (
-        <div className="mt-2.5 flex gap-2 pl-[3.25rem]">
+        <div className="mt-2.5 flex flex-wrap gap-2 pl-[3.25rem]">
           {x.timed && (
             <button
               className="btn btn-sm h-8 border-base-300 bg-base-100 font-medium hover:border-base-content/30 hover:bg-base-200"
@@ -367,6 +373,14 @@ function SessionRow({ env, session: x, me, now }: { env: Environment; session: S
             {mine ? 'Lepas' : 'Lepas paksa'}
             {several ? ' semua' : ''}
           </button>
+          <button
+            className="btn btn-sm h-8 border-base-300 bg-base-100 font-medium hover:border-base-content/30 hover:bg-base-200"
+            onClick={() => setHanding(true)}
+            title="Serahkan ke orang lain tanpa jeda"
+          >
+            <HandoffIcon width={14} height={14} /> Serahkan
+          </button>
+          <TransferDialog env={env} session={x} open={handing} onClose={() => setHanding(false)} />
         </div>
       )}
       {error && <p className="mt-2 pl-[3.25rem] text-sm text-error">{error.message}</p>}
@@ -382,6 +396,7 @@ function HeroActions({ env, canManage, mine, onClaim, me }: { env: Environment; 
   const partial = !claim && env.claims.length > 0
   const error = extend.error ?? release.error
   const scopeName = claim?.service ? `${env.name} (${claim.service.name})` : env.name
+  const [handing, setHanding] = useState(false)
 
   return (
     <div className="space-y-2">
@@ -422,6 +437,18 @@ function HeroActions({ env, canManage, mine, onClaim, me }: { env: Environment; 
             {mine ? 'Lepas' : 'Lepas paksa'}
           </button>
         </div>
+      )}
+      {claim && canManage && (
+        <>
+          <button
+            className="btn h-11 w-full border-base-300 bg-base-100 font-medium hover:border-base-content/30 hover:bg-base-200"
+            onClick={() => setHanding(true)}
+          >
+            <HandoffIcon width={16} height={16} className="btn-nudge" />
+            Serahkan ke orang lain
+          </button>
+          <TransferDialog env={env} session={sessions([claim])[0]} open={handing} onClose={() => setHanding(false)} />
+        </>
       )}
       {claim && !canManage && !canDeploy(claim, me) && env.active && (
         <QueueButton
@@ -704,9 +731,26 @@ function deployEvent(d: Deployment): Event {
 function claimEvents(c: Claim): Event[] {
   const planned =
     c.expiresAt === null ? 'tanpa batas' : formatDuration((new Date(c.expiresAt).getTime() - new Date(c.startedAt).getTime()) / 60_000)
-  const detail = [c.branch, c.ticket ? ticketInfo(c.ticket).label : '', c.purpose, c.members.length ? `tim: @${c.members.join(', @')}` : ''].filter(Boolean).join(' · ')
+  const detail = [c.branch, ticketInfo(ticketOf(c)).label, c.purpose, c.members.length ? `tim: @${c.members.join(', @')}` : ''].filter(Boolean).join(' · ')
+  const what = c.wholeEnv ? 'seluruh env' : claimName(c)
   const out: Event[] = [
-    {
+    c.transferredFrom ? {
+      // A handover: one entry on the new claim (the closed one adds none).
+      key: `c${c.id}`,
+      at: c.startedAt,
+      kind: 'claim',
+      tone: 'primary',
+      icon: <HandoffIcon width={16} height={16} />,
+      title: (
+        <>
+          <b className="font-medium">@{c.transferredFrom}</b> menyerahkan <b className="font-medium">{what}</b> ke{' '}
+          <b className="font-medium">@{c.username}</b>
+        </>
+      ),
+      titleText: `@${c.transferredFrom} menyerahkan ${what} ke @${c.username}`,
+      meta: <span className="font-mono">{detail || '—'}</span>,
+      metaText: detail,
+    } : {
       key: `c${c.id}`,
       at: c.startedAt,
       kind: 'claim',
@@ -714,17 +758,17 @@ function claimEvents(c: Claim): Event[] {
       icon: <LockIcon width={16} height={16} />,
       title: (
         <>
-          <b className="font-medium">@{c.username}</b> claim {c.wholeEnv ? 'seluruh env' : <b className="font-medium">{c.service?.name}</b>}{' '}
+          <b className="font-medium">@{c.username}</b> claim {c.wholeEnv ? 'seluruh env' : <b className="font-medium">{claimName(c)}</b>}{' '}
           {planned === 'tanpa batas' ? 'tanpa batas waktu' : `selama ${planned}`}
           {c.source === 'ci' && <span className="text-base-content/50"> · via CI</span>}
         </>
       ),
-      titleText: `@${c.username} claim ${c.wholeEnv ? 'seluruh env' : c.service?.name} ${planned}${c.source === 'ci' ? ' via CI' : ''}`,
+      titleText: `@${c.username} claim ${c.wholeEnv ? 'seluruh env' : claimName(c)} ${planned}${c.source === 'ci' ? ' via CI' : ''}`,
       meta: <span className="font-mono">{detail || '—'}</span>,
       metaText: detail,
     },
   ]
-  if (c.releasedAt) {
+  if (c.releasedAt && c.releaseReason !== 'transferred') {
     const reason = c.releaseReason
     out.push({
       key: `r${c.id}`,
@@ -956,7 +1000,7 @@ function QueuePanel({ env, me, now }: { env: Environment; me: Me; now: number })
               <div className="min-w-0 flex-1">
                 <Truncate text={`@${q.username}${own ? ' (kamu)' : ''}`} className="text-sm font-medium" />
                 <Truncate
-                  text={`${q.wholeEnv ? 'seluruh env' : q.service?.name} · sejak ${ago(q.createdAt, now)}`}
+                  text={`${q.wholeEnv ? 'seluruh env' : q.fe ? 'Frontend' : q.service?.name} · sejak ${ago(q.createdAt, now)}`}
                   className="text-xs text-base-content/55"
                 />
               </div>

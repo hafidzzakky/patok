@@ -28,6 +28,8 @@ type Policy struct {
 	// BaseBranches are the shared branches (lower-cased) a service may be left on after a claim
 	// ends; anything else counts as a feature branch. Release tags (v1.2.3) also count as base.
 	BaseBranches map[string]bool
+	// TicketURLTemplate turns a ticket code into a link ("https://itsm.example/browse/{code}").
+	TicketURLTemplate string
 }
 
 var releaseTagRe = regexp.MustCompile(`^v?\d+\.\d+`)
@@ -114,8 +116,9 @@ func scanEnv(r pgx.CollectableRow) (Environment, error) {
 }
 
 const claimSelect = `
-SELECT c.id, e.name, c.whole_env, sv.id, sv.name, sv.gitlab_project, sv.kind, c.username, c.branch, c.purpose, c.ticket,
-       c.source, c.members, c.started_at, c.expires_at, c.released_at, c.release_reason
+SELECT c.id, e.name, c.whole_env, c.lane, sv.id, sv.name, sv.gitlab_project, sv.kind, c.username, c.branch, c.purpose, c.ticket, c.ticket_url,
+       c.source, c.members, c.started_at, c.expires_at, c.released_at, c.release_reason,
+       COALESCE(c.transferred_from, ''), COALESCE(c.transferred_to, '')
 FROM claims c
 JOIN environments e ON e.id = c.environment_id
 LEFT JOIN services sv ON sv.id = c.service_id`
@@ -124,8 +127,8 @@ func scanClaim(r pgx.CollectableRow) (Claim, error) {
 	var c Claim
 	var svID *int
 	var svName, svProject, svKind *string
-	err := r.Scan(&c.ID, &c.Env, &c.WholeEnv, &svID, &svName, &svProject, &svKind, &c.Username, &c.Branch, &c.Purpose, &c.Ticket,
-		&c.Source, &c.Members, &c.StartedAt, &c.ExpiresAt, &c.ReleasedAt, &c.ReleaseReason)
+	err := r.Scan(&c.ID, &c.Env, &c.WholeEnv, &c.Lane, &svID, &svName, &svProject, &svKind, &c.Username, &c.Branch, &c.Purpose, &c.Ticket, &c.TicketURL,
+		&c.Source, &c.Members, &c.StartedAt, &c.ExpiresAt, &c.ReleasedAt, &c.ReleaseReason, &c.TransferredFrom, &c.TransferredTo)
 	if svID != nil {
 		c.Service = &ServiceRef{ID: *svID, Name: *svName, Project: *svProject, Kind: *svKind}
 	}
@@ -490,11 +493,15 @@ type ClaimInput struct {
 	ServiceID  int
 	ServiceIDs []int // several services at once (multi-service claim); merged with ServiceID
 	WholeEnv   bool
-	Branch     string
-	Purpose    string
-	Ticket     string // Planner task link or ticket id; shared by the session
-	Members    []string
-	Source     string // web | ci
+	// Lane picks the rules for service claims: LaneBE (one claim per service) or LaneFE (one per
+	// env; ServiceID optional). Empty: taken from each service's kind (what CI uses).
+	Lane      string
+	Branch    string
+	Purpose   string
+	Ticket    string // ticket code (ITSM-1234); shared by the session
+	TicketURL string // optional link to the ticket
+	Members   []string
+	Source    string // web | ci
 }
 
 var usernameRe = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
@@ -594,15 +601,6 @@ func (s *Service) checkDuration(d time.Duration) (time.Duration, error) {
 // conflict returns the open claim that blocks a new claim of the given scope, if any.
 //   - a whole-env claim is blocked by any open claim;
 //   - a service claim is blocked by a whole-env claim or a claim on the same service.
-func conflict(open []Claim, wholeEnv bool, serviceID int) *Claim {
-	for i := range open {
-		c := &open[i]
-		if wholeEnv || c.WholeEnv || (c.Service != nil && c.Service.ID == serviceID) {
-			return c
-		}
-	}
-	return nil
-}
 
 // maxServicesPerClaim bounds a multi-service claim.
 const maxServicesPerClaim = 20
@@ -646,7 +644,7 @@ func (s *Service) ClaimMany(ctx context.Context, actor, envName string, in Claim
 	} else if dur, err = s.checkDuration(in.Duration); err != nil {
 		return nil, err
 	}
-	ticket, err := cleanTicket(in.Ticket)
+	ticket, ticketURL, err := cleanTicket(in.Ticket, in.TicketURL)
 	if err != nil {
 		return nil, err
 	}
@@ -658,9 +656,16 @@ func (s *Service) ClaimMany(ctx context.Context, actor, envName string, in Claim
 			ids = append(ids, id)
 		}
 	}
+	if in.WholeEnv {
+		in.Lane = ""
+	} else if in.Lane != "" && in.Lane != LaneBE && in.Lane != LaneFE {
+		return nil, errInvalid("pilih Backend atau Frontend")
+	}
 	switch {
-	case !in.WholeEnv && len(ids) == 0:
+	case !in.WholeEnv && in.Lane != LaneFE && len(ids) == 0:
 		return nil, errInvalid("pilih service yang di-claim, atau claim seluruh env")
+	case in.Lane == LaneFE && len(ids) > 1:
+		return nil, errInvalid("frontend hanya satu per env; pilih satu service FE")
 	case in.WholeEnv && len(ids) > 1:
 		return nil, errInvalid("claim seluruh env hanya bisa menyebut satu service")
 	case len(ids) > maxServicesPerClaim:
@@ -699,22 +704,67 @@ func (s *Service) ClaimMany(ctx context.Context, actor, envName string, in Claim
 			}
 			services = append(services, &sv)
 		}
+		if in.Lane == LaneFE && len(services) == 0 {
+			// The group's only FE project, if there is exactly one, so versions and branches line up.
+			rows, err := tx.Query(ctx, `SELECT id, name, gitlab_project, kind FROM services WHERE group_id = $1 AND kind = 'fe'`, env.GroupID)
+			if err != nil {
+				return err
+			}
+			fes, err := pgx.CollectRows(rows, pgx.RowToStructByPos[ServiceRef])
+			if err != nil {
+				return err
+			}
+			if len(fes) == 1 {
+				services = append(services, &fes[0])
+			}
+		}
+		// The lane of each claim: FE services always use the FE lane.
+		lanes := make([]string, 0, len(services))
+		feCount := 0
+		for _, sv := range services {
+			lane := in.Lane
+			switch {
+			case in.WholeEnv:
+				lane = ""
+			case sv != nil && sv.Kind == "fe" && in.Lane == LaneBE:
+				return errInvalid("%s adalah service FE; claim lewat Frontend", sv.Name)
+			case in.Lane == LaneFE && sv != nil && sv.Kind == "be":
+				return errInvalid("%s adalah service BE; claim lewat Backend", sv.Name)
+			case lane == "" && sv != nil && sv.Kind == "fe":
+				lane = LaneFE
+			case lane == "":
+				lane = LaneBE
+			}
+			if lane == LaneFE {
+				feCount++
+			}
+			lanes = append(lanes, lane)
+		}
+		if feCount > 1 {
+			return errInvalid("frontend hanya satu per env; claim satu service FE saja")
+		}
 		if len(services) == 0 {
-			services = append(services, nil) // whole env, no service named
+			services = append(services, nil) // whole env (or an FE claim), no service named
+			lanes = append(lanes, in.Lane)
 		}
 
 		open, err := s.openClaims(ctx, tx, env.ID, now)
 		if err != nil {
 			return err
 		}
-		for _, sv := range services {
-			svID := 0
+		for i, sv := range services {
+			t := target{whole: in.WholeEnv, fe: lanes[i] == LaneFE}
 			if sv != nil {
-				svID = sv.ID
+				t.serviceID = sv.ID
 			}
-			cur := conflict(open, in.WholeEnv, svID)
+			cur := conflict(open, t)
 			if cur == nil {
 				continue
+			}
+			if t.fe && cur.Lane == LaneFE && !strings.EqualFold(cur.Username, actor) {
+				return &Error{Status: http.StatusConflict, Code: "env_held", Claim: cur,
+					Message: fmt.Sprintf("frontend %s sedang dipakai @%s (%s) %s; FE hanya satu per env, antre saja",
+						env.Name, cur.Username, cur.name(), cur.Until())}
 			}
 			if strings.EqualFold(cur.Username, actor) && cur.WholeEnv == in.WholeEnv {
 				return &Error{Status: http.StatusConflict, Code: "already_yours", Claim: cur,
@@ -731,12 +781,8 @@ func (s *Service) ClaimMany(ctx context.Context, actor, envName string, in Claim
 		// The per-person limit counts environments, not claims: several services in one env count once.
 		mine := session(open, actor)
 		if len(mine) == 0 {
-			var held int
-			if err := tx.QueryRow(ctx, `
-				SELECT count(DISTINCT c.environment_id) FROM claims c JOIN environments e ON e.id = c.environment_id
-				WHERE e.group_id = $1 AND lower(c.username) = lower($2) AND c.environment_id <> $4
-				  AND c.released_at IS NULL AND (c.expires_at IS NULL OR c.expires_at > $3)`,
-				env.GroupID, actor, now, env.ID).Scan(&held); err != nil {
+			held, err := s.envsHeld(ctx, tx, env, actor, now)
+			if err != nil {
 				return err
 			}
 			if held >= s.policy.MaxClaimsPerGroup {
@@ -758,15 +804,16 @@ func (s *Service) ClaimMany(ctx context.Context, actor, envName string, in Claim
 			expiresAt = &exp
 		}
 		// One ticket per session: a new one replaces it, none inherits it (e.g. a CI auto-claim).
-		if ticket == "" {
+		if ticket == "" && ticketURL == "" {
 			for _, c := range mine {
-				if c.Ticket != "" {
-					ticket = c.Ticket
+				if c.Ticket != "" || c.TicketURL != "" {
+					ticket, ticketURL = c.Ticket, c.TicketURL
 					break
 				}
 			}
 		} else if len(mine) > 0 {
-			if _, err := tx.Exec(ctx, `UPDATE claims SET ticket = $2 WHERE id = ANY($1)`, claimIDs(mine), ticket); err != nil {
+			if _, err := tx.Exec(ctx, `UPDATE claims SET ticket = $2, ticket_url = $3 WHERE id = ANY($1)`,
+				claimIDs(mine), ticket, ticketURL); err != nil {
 				return err
 			}
 		}
@@ -791,9 +838,9 @@ func (s *Service) ClaimMany(ctx context.Context, actor, envName string, in Claim
 			}
 		}
 
-		for _, sv := range services {
-			claim := Claim{Env: env.Name, WholeEnv: in.WholeEnv, Service: sv, Username: actor,
-				Branch: strings.TrimSpace(in.Branch), Purpose: strings.TrimSpace(in.Purpose), Ticket: ticket,
+		for i, sv := range services {
+			claim := Claim{Env: env.Name, WholeEnv: in.WholeEnv, Lane: lanes[i], Service: sv, Username: actor,
+				Branch: strings.TrimSpace(in.Branch), Purpose: strings.TrimSpace(in.Purpose), Ticket: ticket, TicketURL: ticketURL,
 				Source: in.Source, StartedAt: now, Members: members, ExpiresAt: expiresAt}
 			claim.normalize()
 			var serviceID *int
@@ -801,10 +848,10 @@ func (s *Service) ClaimMany(ctx context.Context, actor, envName string, in Claim
 				serviceID = &sv.ID
 			}
 			err = tx.QueryRow(ctx, `
-				INSERT INTO claims (environment_id, whole_env, service_id, username, branch, purpose, source, started_at, expires_at, members, ticket)
-				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
+				INSERT INTO claims (environment_id, whole_env, service_id, username, branch, purpose, source, started_at, expires_at, members, ticket, ticket_url, lane)
+				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id`,
 				env.ID, claim.WholeEnv, serviceID, claim.Username, claim.Branch, claim.Purpose, claim.Source,
-				claim.StartedAt, claim.ExpiresAt, claim.Members, claim.Ticket).Scan(&claim.ID)
+				claim.StartedAt, claim.ExpiresAt, claim.Members, claim.Ticket, claim.TicketURL, claim.Lane).Scan(&claim.ID)
 			if isUniqueViolation(err) {
 				return &Error{Status: http.StatusConflict, Code: "env_held", Message: claim.Scope(env.Name) + " baru saja di-claim orang lain"}
 			}
@@ -813,7 +860,7 @@ func (s *Service) ClaimMany(ctx context.Context, actor, envName string, in Claim
 			}
 			created = append(created, claim)
 		}
-		if err := cancelOwnQueue(ctx, tx, env.ID, actor, in.WholeEnv, ids, now); err != nil {
+		if err := cancelOwnQueue(ctx, tx, env.ID, actor, in.WholeEnv, feCount > 0 || in.Lane == LaneFE, ids, now); err != nil {
 			return err
 		}
 		until := "indefinite"
@@ -828,6 +875,17 @@ func (s *Service) ClaimMany(ctx context.Context, actor, envName string, in Claim
 	}
 	s.emit(webhook, Event{Kind: EventClaimed, Env: envName, Actor: actor, Claim: &created[0], Claims: created})
 	return created, nil
+}
+
+// envsHeld counts the other envs of env's group that user holds something in (the per-person limit).
+func (s *Service) envsHeld(ctx context.Context, tx pgx.Tx, env *lockedEnv, user string, now time.Time) (int, error) {
+	var held int
+	err := tx.QueryRow(ctx, `
+		SELECT count(DISTINCT c.environment_id) FROM claims c JOIN environments e ON e.id = c.environment_id
+		WHERE e.group_id = $1 AND lower(c.username) = lower($2) AND c.environment_id <> $4
+		  AND c.released_at IS NULL AND (c.expires_at IS NULL OR c.expires_at > $3)`,
+		env.GroupID, user, now, env.ID).Scan(&held)
+	return held, err
 }
 
 // Extend pushes the expiry of a claim by d, capped at MaxClaim from now (holder or admin).
@@ -1059,7 +1117,6 @@ type CICheckInput struct {
 	Project     string `json:"project"`
 	PipelineURL string `json:"pipelineUrl"`
 	Force       bool   `json:"force"`
-	Ticket      string `json:"ticket"` // optional, from $PATOK_TICKET
 }
 
 type CICheckResult struct {
@@ -1099,7 +1156,8 @@ func (s *Service) CICheck(ctx context.Context, in CICheckInput, isAdmin func(str
 	}
 
 	// Without a recognisable project the deploy can only proceed on an env nobody else holds.
-	if c := conflict(env.Claims, service == nil, serviceID); c != nil {
+	t := target{whole: service == nil, serviceID: serviceID, fe: service != nil && service.Kind == "fe"}
+	if c := conflict(env.Claims, t); c != nil {
 		if c.CanDeploy(in.User) {
 			msg := fmt.Sprintf("%s dipegang @%s %s, lanjut deploy", c.Scope(env.Name), c.Username, c.Until())
 			if !strings.EqualFold(c.Username, in.User) {
@@ -1124,7 +1182,7 @@ func (s *Service) CICheck(ctx context.Context, in CICheckInput, isAdmin func(str
 	}
 
 	claim, err := s.Claim(ctx, in.User, env.Name, ClaimInput{ServiceID: serviceID, WholeEnv: service == nil,
-		Branch: in.Ref, Purpose: "auto-claim dari pipeline", Source: "ci", Ticket: in.Ticket})
+		Branch: in.Ref, Purpose: "auto-claim dari pipeline", Source: "ci"})
 	if err != nil {
 		return nil, err
 	}
@@ -1176,8 +1234,8 @@ func (s *Service) RecordDeployment(ctx context.Context, in DeploymentInput) (*De
 // It is safe to run from several replicas at once.
 func (s *Service) Sweep(ctx context.Context) error {
 	now := s.Now()
-	const returning = `RETURNING e.name, g.teams_webhook_url, c.username, c.branch, c.expires_at, c.started_at, c.purpose, c.ticket,
-		c.whole_env, (SELECT name FROM services WHERE id = c.service_id)`
+	const returning = `RETURNING e.name, g.teams_webhook_url, c.username, c.branch, c.expires_at, c.started_at, c.purpose, c.ticket, c.ticket_url,
+		c.whole_env, c.lane, (SELECT name FROM services WHERE id = c.service_id)`
 	type hit struct {
 		env, webhook string
 		claim        Claim
@@ -1186,7 +1244,7 @@ func (s *Service) Sweep(ctx context.Context) error {
 		var h hit
 		var svc *string
 		err := r.Scan(&h.env, &h.webhook, &h.claim.Username, &h.claim.Branch, &h.claim.ExpiresAt, &h.claim.StartedAt,
-			&h.claim.Purpose, &h.claim.Ticket, &h.claim.WholeEnv, &svc)
+			&h.claim.Purpose, &h.claim.Ticket, &h.claim.TicketURL, &h.claim.WholeEnv, &h.claim.Lane, &svc)
 		if svc != nil {
 			h.claim.Service = &ServiceRef{Name: *svc}
 		}
