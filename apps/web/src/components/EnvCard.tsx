@@ -14,6 +14,7 @@ import {
   canDeploy,
   dirtyServices,
   envStatus,
+  freeLanes,
   holds,
   isFE,
   laneOf,
@@ -184,7 +185,7 @@ export function EnvCard({ env, me, now, onClaim }: Props) {
           ) : services.length > 0 ? (
             <>
               <p className="grow-0 text-xs font-medium text-base-content/55">
-                {services.length} service dipakai{held.length > 1 ? ` oleh ${held.length} orang` : ''} · service lain masih bisa di-claim
+                {services.length} service dipakai{held.length > 1 ? ` oleh ${held.length} orang` : ''} · {freeLanes(env)}
               </p>
               <ul className="space-y-2">
                 {held.slice(0, 3).map((x) => (
@@ -318,8 +319,8 @@ export function EnvCard({ env, me, now, onClaim }: Props) {
               <button
                 className="btn btn-square h-11 w-11 shrink-0 border-base-300 bg-base-100 hover:border-base-content/30 hover:bg-base-200"
                 onClick={() => onClaim(env)}
-                title="Claim service lain"
-                aria-label={`Claim service lain di ${env.name}`}
+                title="Claim lagi (tambah service BE, atau Frontend)"
+                aria-label={`Claim lagi di ${env.name}`}
               >
                 <PlusIcon width={17} height={17} className="btn-nudge" />
               </button>

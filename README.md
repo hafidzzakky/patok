@@ -44,7 +44,7 @@ Identitas yang dipakai adalah **username GitLab**: login dashboard memakai GitLa
 
 - **Foto profil**: avatar dan nama diambil dari GitLab saat login, dan diperbarui otomatis setiap hari untuk semua orang yang tampil di Patok (pemegang claim, anggota tim, antrean, deploy), termasuk akun lama yang belum login ulang atau hanya pernah deploy lewat CI. Ganti foto di GitLab akan terlihat di Patok paling lambat sehari kemudian.
 - **Login**: satu tombol **Masuk dengan GitLab** (OAuth), tanpa mengetik username atau password. Kalau dibuka dari link (mis. `/env/dev-003` dari Teams), judulnya *"Masuk untuk membuka dev-003"* dan setelah login langsung kembali ke halaman itu. Kalau login gagal (sesi kedaluwarsa, akses ditolak, GitLab tidak bisa dihubungi), muncul halaman dengan desain Patok berisi penjelasan dan tombol masuk lagi, bukan teks polos. Mode dev (`AUTH_MODE=dev`, hanya untuk lokal) menggantinya dengan kolom username.
-- **Dashboard**: kartu per env, dikelompokkan per group, dengan status (kosong, punyamu, **sebagian dipakai**, dipakai, hampir habis), pemegang per service, branch, sisa waktu, deploy terakhir, dan peringatan kalau ada service yang tertinggal di branch fitur; ringkasan angka, filter group, pencarian (env, service, user, branch, termasuk **branch yang sedang jalan**, mis. "di env mana `feat/refund` sudah ter-deploy?"), dan tombol claim/extend/lepas langsung di kartu. Kalau env dipegang orang lain, tombol **Antre** muncul di kartu, dan kartu menampilkan siapa saja yang mengantre. Dialog claim mengelompokkan service jadi **Backend** dan **Frontend**, dan service yang dipegang orang lain punya tombol **Antre** sendiri.
+- **Dashboard**: kartu per env, dikelompokkan per group, dengan status (kosong, punyamu, **sebagian dipakai**, dipakai, hampir habis), pemegang per service, branch, sisa waktu, deploy terakhir, dan peringatan kalau ada service yang tertinggal di branch fitur; ringkasan angka, filter group, pencarian (env, service, user, branch, termasuk **branch yang sedang jalan**, mis. "di env mana `feat/refund` sudah ter-deploy?"), dan tombol claim/extend/lepas langsung di kartu. Kalau env dipegang orang lain, tombol **Antre** muncul di kartu, dan kartu menampilkan siapa saja yang mengantre. Dialog claim mengelompokkan service jadi **Backend** dan **Frontend**; kalau Backend atau Frontend env itu dipegang orang lain, tombol **Antre** untuk jalur itu muncul di dialog.
 - **Dialog claim**: pilih satu atau beberapa service sekaligus (yang sedang dipakai tidak bisa dipilih) atau seluruh env, durasi, **branch dengan saran dari GitLab** (repo service yang dipilih), keperluan, dan **anggota tim yang dicari dari GitLab** lengkap dengan avatar.
 - **Detail env**: hero berisi status, pemegang (atau daftar sesi per orang: service-nya, branch, sisa waktu, **+1 jam semua** / **Lepas semua**, dan lepas per service), hitung mundur, dan aksi; ringkasan deploy dan claim; **Versi yang jalan**: per service, branch dan commit dari deploy sukses terakhir, siapa yang deploy, dan siapa yang memegangnya sekarang, ditandai **Belum dikembalikan** kalau masih di branch fitur padahal claim-nya sudah selesai; timeline aktivitas per hari yang bisa difilter dan di-scroll; panel info dengan tombol salin; panel **Antrean** (urutan, siapa, service apa, sejak kapan; batal oleh pemiliknya atau admin); anggota tim per claim. Tiap service di **Versi yang jalan** diberi label **BE**/**FE**.
 - **Admin** (khusus `ADMIN_USERS`): panel per group dengan status webhook Teams; per env: URL yang bisa diedit langsung, pemegang saat ini (per service), dan toggle aktif; **daftar service** per group (tambah/hapus, tanda **CI** untuk yang terdaftar otomatis, dan pilihan tipe **BE/FE/Lainnya**); dialog tambah environment dan tambah/edit group; pencarian.
@@ -73,7 +73,8 @@ Bagian ini menjelaskan apa yang terjadi di balik layar, dari developer membuka d
 2. **Cari env yang kosong** di dashboard (titik hijau "Kosong"), per group (Minerva, EVA, ...).
 3. **Patok env-nya**: klik **Claim**, pilih yang di-claim: **Backend** (centang service BE yang akan kamu deploy), **Frontend** (FE env itu), atau **Seluruh env**, lalu durasi (1, 2, 4, atau 8 jam, atau **tanpa batas waktu**), cari branch dan isi keperluan, lalu tambahkan **anggota tim** (dicari dari GitLab) kalau rekan setim juga akan deploy ke sana.
    - Fitur lintas service? Centang semua service-nya dalam satu claim.
-   - **Frontend hanya satu per env**: kalau FE env itu sudah di-claim orang lain, kamu tidak bisa claim FE di sana (tombol Claim nonaktif) dan bisa **Antre**. **Backend boleh berbarengan** asalkan service-nya beda.
+   - **Frontend hanya satu per env**: kalau FE env itu sudah di-claim orang lain, kamu tidak bisa claim FE di sana (tombol Claim nonaktif) dan bisa **Antre**.
+   - **Backend juga hanya satu pemegang per env**, karena service BE biasanya menjalankan migrasi database dan migrasi dari dua orang di DB yang sama bisa bentrok. Pemegang Backend boleh memegang beberapa service BE sekaligus (centang semua yang dibutuhkan, atau tambahkan lagi nanti; claim-nya digabung ke sesinya), dan anggota timnya ikut boleh deploy. Orang lain tidak bisa claim service BE apa pun di env itu (termasuk auto-claim CI) dan bisa **Antre** untuk Backend. Frontend tetap bisa dipakai orang lain.
    - Env yang **sebagian dipakai** (titik biru) masih bisa di-claim untuk service lain lewat tombol **Claim service**.
    - Developer FE: buka **Versi yang jalan** di detail env untuk melihat branch BE apa yang sedang jalan di sana sebelum testing.
 4. **Deploy seperti biasa** dari GitLab. Job deploy memanggil Patok dulu; karena service-nya sudah kamu patok, deploy jalan.
@@ -112,19 +113,19 @@ stateDiagram-v2
 Hal yang perlu diketahui:
 - Diagram di atas berlaku untuk **setiap claim**: satu claim seluruh env, atau satu claim per service.
 - **Sesi**: claim service baru milik orang yang sudah memegang service lain di env yang sama (dari web maupun auto-claim CI) bergabung ke sesinya: anggota tim digabung, dan semua claim berdurasi diselaraskan ke jam berakhir yang paling akhir. **+1 jam** dan **Lepas** di kartu/detail berlaku untuk seluruh sesi, dengan satu notifikasi Teams.
-- **Backend, Frontend, seluruh env.** Setiap claim punya jalur (`lane`): `be` per service, `fe` satu per env, atau seluruh env. Claim Frontend tidak wajib memilih service: kalau group env punya tepat satu service FE, Patok memakainya; kalau ada beberapa, pilih salah satu; kalau belum ada, claim tetap tercatat sebagai "Frontend". Claim Backend butuh service BE yang terdaftar; karena claim manual tidak mendaftarkan service otomatis seperti pipeline, minta admin mendaftarkan service BE di halaman Admin.
+- **Backend, Frontend, seluruh env.** Setiap claim punya jalur (`lane`): `be` (satu pemegang per env, boleh beberapa service), `fe` satu per env, atau seluruh env. Claim Frontend tidak wajib memilih service: kalau group env punya tepat satu service FE, Patok memakainya; kalau ada beberapa, pilih salah satu; kalau belum ada, claim tetap tercatat sebagai "Frontend". Claim Backend butuh service BE yang terdaftar; karena claim manual tidak mendaftarkan service otomatis seperti pipeline, minta admin mendaftarkan service BE di halaman Admin.
 - **Satu service hanya bisa punya satu claim aktif per env, Frontend hanya satu per env, dan claim seluruh env tidak bisa berdampingan dengan claim lain.** Database menjaganya dengan unique index, dan baris env dikunci saat claim dibuat, jadi kalau dua orang menekan Claim bersamaan, hanya satu yang berhasil; yang lain mendapat pesan bahwa env atau service itu baru saja di-claim orang lain.
 - **Claim yang sudah lewat waktu dianggap selesai seketika**, walaupun sweeper (lihat nomor 4) belum sempat menutupnya. Dashboard dan pipeline sudah memperlakukan env itu sebagai kosong.
 - **Pemegang** bisa menambah waktu, mengubah anggota tim, dan melepas. **Anggota tim** hanya boleh deploy. **Admin** bisa menambah waktu dan melepas paksa claim siapa pun.
 - Claim tanpa batas waktu hanya berakhir kalau dilepas manual oleh pemegang atau admin.
-- **Serahkan claim**: pemegang (atau admin) bisa memindahkan seluruh sesinya, atau sebagian service saja, ke orang lain dalam satu langkah. Penerima mendapat sisa waktu atau durasi baru (1/2/4 jam); branch dikosongkan, tiket dan anggota tim ikut. Kalau penerima sudah memegang sesuatu di env itu, claim yang diterima bergabung ke sesinya. Batas env per orang tetap berlaku untuk penerima. Antrean tidak dikabari karena target tidak pernah kosong, dan entri antrean penerima untuk target itu tertutup sendiri. Riwayat dan Teams mencatat *"🤝 @gita menyerahkan dev-003 (web-portal) ke @hana"*.
+- **Serahkan claim**: pemegang (atau admin) bisa memindahkan seluruh sesinya, atau sebagian saja, ke orang lain dalam satu langkah. Service Backend diserahkan sekaligus (semua service BE pemegang itu), karena Backend hanya boleh satu pemegang per env. Penerima mendapat sisa waktu atau durasi baru (1/2/4 jam); branch dikosongkan, tiket dan anggota tim ikut. Kalau penerima sudah memegang sesuatu di env itu, claim yang diterima bergabung ke sesinya. Batas env per orang tetap berlaku untuk penerima. Antrean tidak dikabari karena target tidak pernah kosong, dan entri antrean penerima untuk target itu tertutup sendiri. Riwayat dan Teams mencatat *"🤝 @gita menyerahkan dev-003 (web-portal) ke @hana"*.
 - **Dilepas otomatis saat MR di-merge**: kalau webhook GitLab dipasang (lihat [Memasang di GitLab](#memasang-di-gitlab-self-hosted)), claim service yang branch-nya sama dengan source branch MR yang baru di-merge langsung dilepas (alasan "MR di-merge" di riwayat), tanpa menunggu habis waktu.
 - **Tiket**: saat claim, isi **kode tiket** (mis. `ITSM-1234`) dan, kalau ada, link-nya (task Planner: `⋯` → *Salin link ke tugas*, atau halaman ITSM). Kode tampil di kartu, detail env, riwayat, dan notifikasi Teams, dan bisa diklik siapa saja untuk membuka tiketnya: ke link yang diisi, atau, kalau link kosong dan `TICKET_URL_TEMPLATE` diatur, ke halaman tiket yang dibentuk dari kodenya. Tiket bisa dicari di dashboard. Satu tiket per sesi: claim service berikutnya (termasuk auto-claim CI) ikut tiket sesi itu. Claim tanpa tiket (mis. auto-claim dari pipeline) bisa dilengkapi belakangan oleh pemegangnya lewat tombol **+ Tiket** di kartu dashboard atau di detail env; admin juga bisa mengubahnya di detail env.
 - **Tipe service (BE/FE)**: ditebak dari path GitLab (`.../backend/...`, `-svc`, `-api` → BE; `.../frontend/...`, `-web`, `-portal` → FE), dan bisa diubah admin. Service FE hanya bisa di-claim lewat pilihan **Frontend** (dan ikut aturan satu FE per env, termasuk auto-claim CI), service BE lewat **Backend**.
 
 #### Antrean
 
-Kalau service, Frontend, atau seluruh env yang kamu butuhkan sedang dipegang orang lain, klik **Antre**. Saat dilepas (manual, habis waktu, atau MR di-merge), orang **pertama** di antrean dikabari di Teams (*"🔔 @budi, dev-001 sudah kosong dan kamu antrean pertama"*) dan punya **giliran 15 menit**; kalau belum di-claim, orang berikutnya dikabari. Antrean hanya memberi kabar, tidak memesan: siapa pun yang lebih dulu claim tetap mendapatkannya. Entri antreanmu tertutup sendiri kalau kamu meng-claim target itu, dan bisa dibatalkan kapan saja.
+Kalau Backend, Frontend, atau seluruh env yang kamu butuhkan sedang dipegang orang lain, klik **Antre**. Antrean Backend berlaku untuk env itu, bukan per service: kamu dikabari saat Backend env itu kosong. Saat dilepas (manual, habis waktu, atau MR di-merge), orang **pertama** di antrean dikabari di Teams (*"🔔 @budi, dev-001 sudah kosong dan kamu antrean pertama"*) dan punya **giliran 15 menit**; kalau belum di-claim, orang berikutnya dikabari. Antrean hanya memberi kabar, tidak memesan: siapa pun yang lebih dulu claim tetap mendapatkannya. Entri antreanmu tertutup sendiri kalau kamu meng-claim target itu, dan bisa dibatalkan kapan saja.
 
 ### 3. Deploy lewat pipeline
 
@@ -260,8 +261,8 @@ Semua data ada di PostgreSQL; migrasi dijalankan otomatis saat server start.
 | `groups` | Project/tim (Minerva, EVA, ...) dan webhook Teams-nya |
 | `environments` | Env dev, group-nya, namespace Kubernetes, URL aplikasi, aktif/nonaktif |
 | `services` | Project GitLab per group (`source` = `admin`, atau `ci` kalau terdaftar otomatis), `kind` = `be`/`fe`/`other` |
-| `queue` | Antrean per env/service/Frontend (`fe`): siapa, sejak kapan, kapan dikabari atau dibatalkan |
-| `claims` | Siapa memegang env apa (jalur `lane`: seluruh env, `be` per service, atau `fe` satu per env), branch, keperluan, tiket, anggota tim, mulai, habis (kosong = tanpa batas), kapan dan kenapa dilepas, dan dari/ke siapa claim diserahkan |
+| `queue` | Antrean per env, Backend (`be`), atau Frontend (`fe`): siapa, sejak kapan, kapan dikabari atau dibatalkan |
+| `claims` | Siapa memegang env apa (jalur `lane`: seluruh env, `be` satu pemegang per env dengan satu baris per service, atau `fe` satu per env), branch, keperluan, tiket, anggota tim, mulai, habis (kosong = tanpa batas), kapan dan kenapa dilepas, dan dari/ke siapa claim diserahkan |
 | `users` | Profil GitLab yang pernah dilihat (nama, avatar) untuk avatar dan pencarian cadangan |
 | `gitlab_tokens` | Token OAuth GitLab per pengguna, terenkripsi |
 | `deployments` | Setiap deploy yang tercatat dari pipeline: siapa, project, ref, commit, status, force |
@@ -332,7 +333,7 @@ Lalu buka **http://localhost:5173** dan masuk dengan username apa saja, misalnya
 
 `make dev` melakukan semua ini:
 1. Menyalakan Postgres lewat `docker compose` (port 5432).
-2. Mengisi **data contoh**: service per group (`minerva/backend/payment-svc`, `cart-svc`, `order-svc`, `minerva/frontend/web-portal`, `eva/backend/ledger-service`, `eva/frontend/eva-web`), claim seluruh env (citra, lead), dua orang di service berbeda pada `dev-003` (budi; dimas memegang dua service sekaligus), `dev-002` yang kosong tapi `payment-svc`-nya masih di branch fitur, satu claim tanpa batas dengan anggota tim (eka + fajar, gita), profil pengguna, dan riwayat deploy. Langkah ini hanya berjalan kalau database masih kosong.
+2. Mengisi **data contoh**: service per group (`minerva/backend/payment-svc`, `cart-svc`, `order-svc`, `minerva/frontend/web-portal`, `eva/backend/ledger-service`, `eva/frontend/eva-web`), claim seluruh env (citra, lead), `dev-003` dengan Backend dipegang dimas (dua service sekaligus) dan Frontend oleh gita, auto-claim CI budi di `dev-005`, `dev-002` yang kosong tapi `payment-svc`-nya masih di branch fitur, satu claim tanpa batas dengan anggota tim (eka + fajar, gita), profil pengguna, dan riwayat deploy. Langkah ini hanya berjalan kalau database masih kosong.
 3. Menjalankan API di :8080 (`AUTH_MODE=dev`, `TEAMS_WEBHOOK_URL=log`) dan web Vite di :5173 dengan hot reload.
 
 ### Perintah lain
@@ -351,9 +352,9 @@ Lalu buka **http://localhost:5173** dan masuk dengan username apa saja, misalnya
 Contoh yang bisa langsung dicoba setelah `make dev`:
 
 ```bash
-make deploy ENV=dev-005 AS=andi            # env kosong → service otomatis di-claim untuk andi, deploy lanjut
-make deploy ENV=dev-003 AS=andi PROJECT=minerva/frontend/web-portal  # dev-003 dipakai budi & dimas untuk service lain → tetap boleh
-make deploy ENV=dev-003 AS=andi PROJECT=minerva/backend/cart-svc     # cart-svc dipegang budi → ditolak (409)
+make deploy ENV=dev-004 AS=andi            # env kosong → service otomatis di-claim untuk andi, deploy lanjut
+make deploy ENV=dev-003 AS=andi PROJECT=minerva/backend/cart-svc     # Backend dev-003 dipegang dimas → ditolak (409), BE satu pemegang per env
+make deploy ENV=dev-003 AS=dimas PROJECT=minerva/backend/cart-svc    # dimas pemegang Backend → service lain ikut di-claim, boleh
 make deploy ENV=dev-001 AS=andi            # dev-001 milik citra → ditolak (409)
 make deploy ENV=dev-eva-002 AS=gita        # gita anggota tim claim eka → boleh deploy
 make deploy ENV=dev-001 AS=lead ARGS=--force   # admin force deploy, diumumkan di "Teams" (log)
@@ -509,7 +510,7 @@ Setelah ter-claim otomatis, tambahkan kode tiket dari kartu di dashboard lewat *
 | `DITOLAK (HTTP 000)` | Runner tidak bisa menghubungi Patok | Cek `PATOK_URL` (`https://`, tanpa `/` di akhir) dan akses jaringan runner |
 | `this job image needs curl` | Image tanpa curl | Pakai image yang ada curl, atau install dulu |
 
-Untuk mencoba alurnya di laptop tanpa GitLab, pakai `make deploy ENV=dev-005 AS=andi PROJECT=minerva/backend/cart-svc` (lihat [Menjalankan secara lokal](#menjalankan-secara-lokal-dev-mode)).
+Untuk mencoba alurnya di laptop tanpa GitLab, pakai `make deploy ENV=dev-004 AS=andi PROJECT=minerva/backend/cart-svc` (lihat [Menjalankan secara lokal](#menjalankan-secara-lokal-dev-mode)).
 
 ## Notifikasi MS Teams
 
@@ -573,7 +574,7 @@ Claim, lepas, claim habis, pengingat 30 menit sebelum habis, pengingat harian cl
 | PUT | `/api/environments/:name/session/members` `{members, holder?}` · `/session/ticket` `{ticket, ticketUrl, holder?}` | session (pemilik/admin) |
 | POST | `/api/claims/:id/extend` `{durationMinutes}` · `/api/claims/:id/release` (satu claim saja) | session (pemilik/admin) |
 | PUT | `/api/claims/:id/members` `{members: ["budi"]}` | session (pemilik/admin) |
-| POST | `/api/environments/:name/queue` `{serviceId}`, `{lane: "fe"}`, atau `{wholeEnv: true}` · DELETE `/api/queue/:id` | session (batal: pemilik/admin) |
+| POST | `/api/environments/:name/queue` `{lane: "be"}`, `{lane: "fe"}`, atau `{wholeEnv: true}` (`{serviceId}` lama otomatis jadi jalur service itu) · DELETE `/api/queue/:id` | session (batal: pemilik/admin) |
 | GET | `/api/services?group=`, `/api/users` | session |
 | GET | `/api/gitlab/users?search=`, `/api/gitlab/branches?project=&search=` → `{items, source: "gitlab"\|"patok", needsRelogin}` | session |
 | PUT/POST/PATCH/DELETE | `/api/admin/groups/:slug`, `/api/admin/environments[/:name]`, `/api/admin/services[/:id]` (PATCH `{name?, kind?}`) | session admin |

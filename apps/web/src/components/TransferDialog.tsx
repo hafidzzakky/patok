@@ -22,7 +22,7 @@ type Duration = (typeof DURATIONS)[number]['value']
 
 /** Does this queue entry wait for something the claim holds? */
 const waitsFor = (q: QueueEntry, c: Claim) =>
-  c.wholeEnv ? q.wholeEnv : q.fe ? laneOf(c) === 'fe' : !!q.service && q.service.id === c.service?.id
+  c.wholeEnv ? q.wholeEnv : q.fe ? laneOf(c) === 'fe' : q.be ? laneOf(c) === 'be' : !!q.service && q.service.id === c.service?.id
 
 /**
  * Hands a session (or part of it) to someone else in one step, so nobody can take the FE lane or a
@@ -147,7 +147,7 @@ export function TransferDialog({
                       <Avatar username={q.username} size="sm" />
                       <Truncate text={`@${q.username}`} className="font-medium" />
                       <span className="ml-auto shrink-0 text-xs text-base-content/55">
-                        antre #{q.position} · {q.fe ? 'Frontend' : q.wholeEnv ? 'seluruh env' : q.service?.name}
+                        antre #{q.position} · {q.fe ? 'Frontend' : q.be ? 'Backend' : q.wholeEnv ? 'seluruh env' : q.service?.name}
                       </span>
                     </button>
                   </li>

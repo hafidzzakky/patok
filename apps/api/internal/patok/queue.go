@@ -16,7 +16,7 @@ import (
 const QueueTurn = 15 * time.Minute
 
 const queueSelect = `
-SELECT q.id, e.name, q.whole_env, q.fe, sv.id, sv.name, sv.gitlab_project, sv.kind, q.username, q.created_at
+SELECT q.id, e.name, q.whole_env, q.fe, q.be, sv.id, sv.name, sv.gitlab_project, sv.kind, q.username, q.created_at
 FROM queue q
 JOIN environments e ON e.id = q.environment_id
 LEFT JOIN services sv ON sv.id = q.service_id`
@@ -25,21 +25,24 @@ func scanQueue(r pgx.CollectableRow) (QueueEntry, error) {
 	var q QueueEntry
 	var svID *int
 	var svName, svProject, svKind *string
-	err := r.Scan(&q.ID, &q.Env, &q.WholeEnv, &q.FE, &svID, &svName, &svProject, &svKind, &q.Username, &q.CreatedAt)
+	err := r.Scan(&q.ID, &q.Env, &q.WholeEnv, &q.FE, &q.BE, &svID, &svName, &svProject, &svKind, &q.Username, &q.CreatedAt)
 	if svID != nil {
 		q.Service = &ServiceRef{ID: *svID, Name: *svName, Project: *svProject, Kind: *svKind}
 	}
 	return q, err
 }
 
-// targetKeySQL is the queue's target as one number: -1 = FE lane, 0 = whole env, else a service id.
-const targetKeySQL = `(CASE WHEN fe THEN -1 ELSE COALESCE(service_id, 0) END)`
+// targetKeySQL is the queue's target as one number: -1 = FE lane, -2 = BE lane, 0 = whole env,
+// else a service id (entries from before the BE lane).
+const targetKeySQL = `(CASE WHEN fe THEN -1 WHEN be THEN -2 ELSE COALESCE(service_id, 0) END)`
 
 // key identifies what an entry waits for (see targetKeySQL).
 func (q *QueueEntry) key() int {
 	switch {
 	case q.FE:
 		return -1
+	case q.BE:
+		return -2
 	case q.WholeEnv || q.Service == nil:
 		return 0
 	}
@@ -48,7 +51,9 @@ func (q *QueueEntry) key() int {
 
 func (q *QueueEntry) target() target {
 	k := q.key()
-	return target{whole: k == 0, fe: k == -1, serviceID: max(k, 0)}
+	// An older entry for one BE service also waits for the BE lane to be free for this person.
+	be := k == -2 || (k > 0 && q.Service != nil && q.Service.Kind != "fe")
+	return target{whole: k == 0, fe: k == -1, be: be, serviceID: max(k, 0), holder: q.Username}
 }
 
 func (s *Service) attachQueue(ctx context.Context, envs []Environment, ids []int) error {
@@ -81,13 +86,18 @@ func (s *Service) attachQueue(ctx context.Context, envs []Environment, ids []int
 
 // JoinQueue puts actor in line for a service, the env's frontend (fe) or the whole env, which
 // someone else holds now.
-func (s *Service) JoinQueue(ctx context.Context, actor, envName string, serviceID int, wholeEnv, fe bool) (*QueueEntry, error) {
-	if !wholeEnv && !fe && serviceID == 0 {
-		return nil, errInvalid("pilih service yang ingin diantre, frontend, atau seluruh env")
+// JoinQueue puts actor in line for the whole env, or a lane (LaneFE, LaneBE). Naming a service
+// queues for its lane: FE and BE are each held by one person per env, so that is what frees up.
+func (s *Service) JoinQueue(ctx context.Context, actor, envName string, serviceID int, wholeEnv bool, lane string) (*QueueEntry, error) {
+	if lane != "" && lane != LaneFE && lane != LaneBE {
+		return nil, errInvalid("pilih Backend atau Frontend")
 	}
-	if wholeEnv || fe {
+	if !wholeEnv && lane == "" && serviceID == 0 {
+		return nil, errInvalid("pilih service yang ingin diantre, frontend, backend, atau seluruh env")
+	}
+	fe, be := lane == LaneFE && !wholeEnv, lane == LaneBE && !wholeEnv
+	if wholeEnv || fe || be {
 		serviceID = 0
-		fe = fe && !wholeEnv
 	}
 	var entry *QueueEntry
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
@@ -98,7 +108,6 @@ func (s *Service) JoinQueue(ctx context.Context, actor, envName string, serviceI
 		if !env.Active {
 			return errForbidden("%s sedang dinonaktifkan", env.Name)
 		}
-		var svc *ServiceRef
 		if serviceID != 0 {
 			var sv ServiceRef
 			err := tx.QueryRow(ctx, `SELECT id, name, gitlab_project, kind FROM services WHERE id = $1 AND group_id = $2`,
@@ -109,17 +118,14 @@ func (s *Service) JoinQueue(ctx context.Context, actor, envName string, serviceI
 			if err != nil {
 				return err
 			}
-			if sv.Kind == "fe" { // FE services share one lane: wait for the lane
-				fe, serviceID = true, 0
-			} else {
-				svc = &sv
-			}
+			// A service is waited for through its lane: FE or BE.
+			fe, be, serviceID = sv.Kind == "fe", sv.Kind != "fe", 0
 		}
 		open, err := s.openClaims(ctx, tx, env.ID, s.Now())
 		if err != nil {
 			return err
 		}
-		e := QueueEntry{Env: env.Name, WholeEnv: wholeEnv, FE: fe, Service: svc, Username: actor}
+		e := QueueEntry{Env: env.Name, WholeEnv: wholeEnv, FE: fe, BE: be, Username: actor}
 		scope := e.Scope()
 		held := conflict(open, e.target())
 		if held == nil {
@@ -128,13 +134,9 @@ func (s *Service) JoinQueue(ctx context.Context, actor, envName string, serviceI
 		if held.CanDeploy(actor) {
 			return &Error{Status: http.StatusConflict, Code: "already_yours", Message: "kamu sudah boleh deploy ke " + held.Scope(env.Name)}
 		}
-		var sid *int
-		if svc != nil {
-			sid = &svc.ID
-		}
 		err = tx.QueryRow(ctx, `
-			INSERT INTO queue (environment_id, service_id, whole_env, fe, username, created_at)
-			VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, created_at`, env.ID, sid, wholeEnv, fe, actor, s.Now()).
+			INSERT INTO queue (environment_id, whole_env, fe, be, username, created_at)
+			VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, created_at`, env.ID, wholeEnv, fe, be, actor, s.Now()).
 			Scan(&e.ID, &e.CreatedAt)
 		if isUniqueViolation(err) {
 			return &Error{Status: http.StatusConflict, Code: "already_queued", Message: "kamu sudah ada di antrean " + scope}
@@ -174,11 +176,11 @@ func (s *Service) LeaveQueue(ctx context.Context, actor string, id int64, isAdmi
 }
 
 // cancelOwnQueue closes actor's entries for targets they just claimed.
-func cancelOwnQueue(ctx context.Context, tx pgx.Tx, envID int, actor string, wholeEnv, fe bool, serviceIDs []int, now time.Time) error {
+func cancelOwnQueue(ctx context.Context, tx pgx.Tx, envID int, actor string, wholeEnv, fe, be bool, serviceIDs []int, now time.Time) error {
 	_, err := tx.Exec(ctx, `
 		UPDATE queue SET cancelled_at = $5
 		WHERE environment_id = $1 AND lower(username) = lower($2) AND notified_at IS NULL AND cancelled_at IS NULL
-		  AND ($3 OR service_id = ANY($4) OR ($6 AND fe))`, envID, actor, wholeEnv, serviceIDs, now, fe)
+		  AND ($3 OR service_id = ANY($4) OR ($6 AND fe) OR ($7 AND be))`, envID, actor, wholeEnv, serviceIDs, now, fe, be)
 	return err
 }
 

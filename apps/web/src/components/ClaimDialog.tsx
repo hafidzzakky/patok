@@ -8,7 +8,7 @@ import { BranchCombobox, PeoplePicker } from './Pickers'
 import { KIND_LABEL } from './KindBadge'
 import { QueueButton } from './QueueButton'
 import { Segmented } from './Segmented'
-import { canDeploy, feClaim, scopeName, serviceClaims, sessions, wholeClaim } from './status'
+import { beClaim, canDeploy, feClaim, scopeName, serviceClaims, sessions, wholeClaim } from './status'
 import { NO_TICKET, TicketInputs, hasTicket, ticketError, ticketInfo, type Ticket } from './Ticket'
 import { useToast } from './Toast'
 import { Truncate } from './Truncate'
@@ -92,6 +92,9 @@ export function ClaimDialog({ env: opened, me, policy, onClose }: Props) {
     .map((k) => ({ kind: k, items: beList.filter((s) => (s.kind ?? 'other') === k) }))
     .filter((g) => g.items.length > 0)
   const fe = env ? feClaim(env) : undefined
+  // Backend has one holder per env (shared database: migrations must not meet).
+  const be = env ? beClaim(env, me) : undefined
+  const beHeld = be ? busy.filter((c) => c.username === be.username && !c.wholeEnv && c.lane !== 'fe' && c.service?.kind !== 'fe') : []
   const feService = feList.length === 1 ? feList[0] : feList.find((s) => s.id === feServiceId)
   const feReady = !fe && (feList.length <= 1 || !!feService)
   // My other service claims here: new ones join them (shared members and end time).
@@ -114,7 +117,7 @@ export function ClaimDialog({ env: opened, me, policy, onClose }: Props) {
   const until = new Date(untilMs).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
   const ticketErr = ticketError(ticket)
   const ready =
-    (effectiveScope === 'env' || (effectiveScope === 'fe' ? feReady : chosen.length > 0)) && !ticketErr
+    (effectiveScope === 'env' || (effectiveScope === 'fe' ? feReady : !be && chosen.length > 0)) && !ticketErr
   // Joining my session keeps its ticket unless I type a new one.
   const sessionTicket = joining && mySession && hasTicket(mySession.ticket) ? mySession.ticket : null
 
@@ -164,7 +167,7 @@ export function ClaimDialog({ env: opened, me, policy, onClose }: Props) {
               ? 'Seluruh env terkunci: orang lain tidak bisa deploy apa pun ke sini.'
               : effectiveScope === 'fe'
                 ? 'Frontend env ini jadi milikmu: FE hanya satu per env, jadi orang lain tidak bisa claim FE. Backend tetap bisa dipakai.'
-                : 'Hanya service BE yang kamu pilih yang terkunci; service lain di env ini tetap bisa dipakai orang lain.'}
+                : 'Backend env ini jadi milikmu: satu pemegang BE per env supaya migrasi database tidak bentrok. Pilih semua service BE yang kamu butuhkan; Frontend tetap bisa dipakai orang lain.'}
           </p>
         </div>
 
@@ -189,7 +192,7 @@ export function ClaimDialog({ env: opened, me, policy, onClose }: Props) {
             value={effectiveScope}
             onChange={(v) => setScope(v)}
             options={[
-              { value: 'be', label: 'Backend' },
+              { value: 'be', label: 'Backend', title: be ? `Backend dipakai @${be.username}` : undefined },
               { value: 'fe', label: 'Frontend', title: fe ? `Frontend dipakai @${fe.username}` : undefined },
               { value: 'env', label: 'Seluruh env', title: blockedWhole ? 'Ada service yang sedang dipakai' : undefined },
             ]}
@@ -204,12 +207,40 @@ export function ClaimDialog({ env: opened, me, policy, onClose }: Props) {
             icon={<ServerIcon width={14} height={14} />}
             label={
               <>
-                Service BE <span className="font-normal text-base-content/50">· boleh lebih dari satu</span>
+                Service BE <span className="font-normal text-base-content/50">· satu pemegang per env</span>
               </>
             }
-            hint={beList.length > 0 ? 'Project GitLab yang akan kamu deploy. Fitur lintas service? Pilih semuanya sekaligus.' : undefined}
+            hint={beList.length > 0 && !be ? 'Project GitLab yang akan kamu deploy. Fitur lintas service? Pilih semuanya sekaligus.' : undefined}
           >
-            {beList.length === 0 ? (
+            {be && env ? (
+              <div role="note" className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 rounded-field border border-warning/30 bg-warning/8 px-3 py-2.5 text-sm">
+                <Avatar username={be.username} size="sm" />
+                <p className="min-w-0 flex-1 basis-48 text-base-content/80">
+                  {canDeploy(be, me) ? (
+                    <>
+                      Backend {env.name} dipegang <span className="font-medium">@{be.username}</span> dan kamu anggota timnya: langsung
+                      deploy {beHeld.map((c) => c.service?.name).filter(Boolean).join(', ')}. Butuh service lain? Minta @{be.username} menambahkannya.
+                    </>
+                  ) : (
+                    <>
+                      Backend {env.name} sedang dipakai <span className="font-medium">@{be.username}</span> (
+                      {beHeld.map((c) => c.service?.name).filter(Boolean).join(', ')})
+                      {be.expiresAt ? ` sampai ${clock(be.expiresAt)}` : ' tanpa batas waktu'}. BE hanya satu pemegang per env supaya
+                      migrasi database tidak bentrok.
+                    </>
+                  )}
+                </p>
+                {!canDeploy(be, me) && (
+                  <QueueButton
+                    env={env}
+                    me={me}
+                    lane="be"
+                    label={`${env.name} (Backend)`}
+                    className="btn btn-sm h-8 shrink-0 gap-1.5 border-base-300 bg-base-100 font-medium"
+                  />
+                )}
+              </div>
+            ) : beList.length === 0 ? (
               <p className="rounded-field bg-base-200/60 px-3 py-2.5 text-sm text-base-content/65">
                 Belum ada service BE terdaftar di group ini. Minta admin menambahkannya di halaman Admin, atau claim seluruh env.
               </p>
@@ -228,17 +259,7 @@ export function ClaimDialog({ env: opened, me, policy, onClose }: Props) {
                           holder={taken.get(s.id)?.username}
                           on={picked.includes(s.id)}
                           onToggle={() => toggle(s.id)}
-                          queue={
-                            env && taken.get(s.id) && !canDeploy(taken.get(s.id)!, me) ? (
-                              <QueueButton
-                                env={env}
-                                me={me}
-                                serviceId={s.id}
-                                label={`${env.name} (${s.name})`}
-                                className="btn btn-ghost btn-xs h-7 shrink-0 gap-1 px-2 font-normal text-base-content/70"
-                              />
-                            ) : null
-                          }
+                          queue={null}
                         />
                       ))}
                     </ul>
@@ -279,7 +300,7 @@ export function ClaimDialog({ env: opened, me, policy, onClose }: Props) {
                   <QueueButton
                     env={env}
                     me={me}
-                    fe
+                    lane="fe"
                     label={`${env.name} (Frontend)`}
                     className="btn btn-sm h-8 shrink-0 gap-1.5 border-base-300 bg-base-100 font-medium"
                   />
@@ -457,11 +478,17 @@ export function ClaimDialog({ env: opened, me, policy, onClose }: Props) {
             {claim.isPending ? <span className="loading loading-spinner loading-sm" /> : <LockIcon width={17} height={17} className="btn-nudge" />}
             {effectiveScope === 'env'
               ? 'Claim seluruh env'
-              : chosen.length === 0
-                ? 'Pilih service'
-                : chosen.length === 1
-                  ? `Claim ${chosen[0].name}`
-                  : `Claim ${chosen.length} service`}
+              : effectiveScope === 'fe'
+                ? fe
+                  ? 'Frontend sedang dipakai'
+                  : `Claim Frontend${feService ? ` (${feService.name})` : ''}`
+                : be
+                  ? 'Backend sedang dipakai'
+                  : chosen.length === 0
+                    ? 'Pilih service'
+                    : chosen.length === 1
+                      ? `Claim ${chosen[0].name}`
+                      : `Claim ${chosen.length} service`}
           </button>
         </div>
       </form>

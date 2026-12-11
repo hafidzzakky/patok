@@ -73,6 +73,11 @@ func (s *Service) TransferSession(ctx context.Context, actor, envName string, in
 			if len(want) > 0 || len(old) == 0 {
 				return errInvalid("claim yang dipilih bukan milik @%s di %s", from, env.Name)
 			}
+			// One BE holder per env: the backend services move together, or not at all.
+			if moving, held := len(serviceNames(old, from, LaneBE)), len(serviceNames(mine, from, LaneBE)); moving > 0 && moving < held {
+				return errInvalid("service Backend diserahkan sekaligus (%s), karena BE hanya satu pemegang per env",
+					strings.Join(serviceNames(mine, from, LaneBE), ", "))
+			}
 		}
 
 		open, err := s.openClaims(ctx, tx, env.ID, now)
@@ -146,7 +151,7 @@ func (s *Service) TransferSession(ctx context.Context, actor, envName string, in
 		}
 
 		var serviceIDs []int
-		whole, fe := false, false
+		whole, fe, be := false, false, false
 		for _, c := range old {
 			exp := expiry(c)
 			if exp != nil && maxExp != nil && len(theirs) > 0 {
@@ -163,6 +168,7 @@ func (s *Service) TransferSession(ctx context.Context, actor, envName string, in
 			}
 			whole = whole || c.WholeEnv
 			fe = fe || c.Lane == LaneFE
+			be = be || c.Lane == LaneBE
 			if err := tx.QueryRow(ctx, `
 				INSERT INTO claims (environment_id, whole_env, service_id, username, branch, purpose, source, started_at,
 				                    expires_at, members, ticket, ticket_url, lane, transferred_from)
@@ -173,7 +179,7 @@ func (s *Service) TransferSession(ctx context.Context, actor, envName string, in
 			}
 			created = append(created, claim)
 		}
-		if err := cancelOwnQueue(ctx, tx, env.ID, to, whole, fe, serviceIDs, now); err != nil {
+		if err := cancelOwnQueue(ctx, tx, env.ID, to, whole, fe, be, serviceIDs, now); err != nil {
 			return err
 		}
 		return audit(ctx, tx, actor, "transfer", env.Name, fmt.Sprintf("%s from=%s to=%s", ScopeOf(env.Name, old), from, to))

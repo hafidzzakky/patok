@@ -42,6 +42,7 @@ type QueueEntry struct {
 	Env       string      `json:"env"`
 	WholeEnv  bool        `json:"wholeEnv"`
 	FE        bool        `json:"fe"` // waits for the env's frontend lane
+	BE        bool        `json:"be"` // waits for the env's backend lane
 	Service   *ServiceRef `json:"service"`
 	Username  string      `json:"username"`
 	CreatedAt time.Time   `json:"createdAt"`
@@ -52,6 +53,9 @@ type QueueEntry struct {
 func (q *QueueEntry) Scope() string {
 	if q.FE {
 		return q.Env + " (Frontend)"
+	}
+	if q.BE {
+		return q.Env + " (Backend)"
 	}
 	if q.WholeEnv || q.Service == nil {
 		return q.Env
@@ -198,15 +202,21 @@ const (
 type target struct {
 	whole     bool
 	fe        bool
+	be        bool
 	serviceID int
+	// holder is who would hold t; their own BE claims do not block it (one BE holder per env,
+	// who may hold several BE services).
+	holder string
 }
 
 // conflict returns the open claim that blocks t, if any: a whole-env claim blocks everything,
-// the FE lane holds one claim per env, and a service holds one claim.
+// the FE lane holds one claim per env, the BE lane one holder per env (backend services share the
+// env's database, so two people's migrations must not meet), and a service holds one claim.
 func conflict(open []Claim, t target) *Claim {
 	for i := range open {
 		c := &open[i]
 		if t.whole || c.WholeEnv || (t.fe && c.Lane == LaneFE) ||
+			(t.be && c.Lane == LaneBE && !strings.EqualFold(c.Username, t.holder)) ||
 			(t.serviceID != 0 && c.Service != nil && c.Service.ID == t.serviceID) {
 			return c
 		}
