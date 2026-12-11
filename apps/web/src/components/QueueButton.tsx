@@ -3,12 +3,12 @@ import type { Environment, User } from '../api/types'
 import { ClockIcon } from './icons'
 import { useToast } from './Toast'
 
-/** The viewer's open queue entry for a service, the frontend (fe), or the whole env. */
-export function myEntry(env: Environment, me: User, serviceId?: number, fe = false) {
+/** The viewer's open queue entry for a lane (frontend or backend) or the whole env. */
+export function myEntry(env: Environment, me: User, lane?: 'fe' | 'be') {
   return (env.queue ?? []).find(
     (q) =>
       q.username.toLowerCase() === me.username.toLowerCase() &&
-      (fe ? q.fe : serviceId ? q.service?.id === serviceId && !q.wholeEnv && !q.fe : q.wholeEnv),
+      (lane === 'fe' ? q.fe : lane === 'be' ? q.be : q.wholeEnv),
   )
 }
 
@@ -19,22 +19,21 @@ export function myEntry(env: Environment, me: User, serviceId?: number, fe = fal
 export function QueueButton({
   env,
   me,
-  serviceId,
-  fe = false,
+  lane,
   label,
   className = '',
 }: {
   env: Environment
   me: User
-  serviceId?: number
-  fe?: boolean
+  /** Wait for the env's frontend or backend (each held by one person); none = the whole env. */
+  lane?: 'fe' | 'be'
   label: string
   className?: string
 }) {
   const join = useJoinQueue()
   const leave = useLeaveQueue()
   const toast = useToast()
-  const entry = myEntry(env, me, serviceId, fe)
+  const entry = myEntry(env, me, lane)
   const busy = join.isPending || leave.isPending
   return (
     <button
@@ -49,7 +48,7 @@ export function QueueButton({
           leave.mutate({ id: entry.id }, { onSuccess: () => toast(`Keluar dari antrean ${label}`, 'info') })
         } else {
           join.mutate(
-            fe ? { name: env.name, lane: 'fe' } : { name: env.name, serviceId, wholeEnv: !serviceId },
+            lane ? { name: env.name, lane } : { name: env.name, wholeEnv: true },
             {
               onSuccess: (q) => toast(`Kamu antrean #${q.position} untuk ${label}. Dikabari di Teams saat kosong.`),
               onError: (err) => toast(err.message, 'error'),

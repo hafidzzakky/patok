@@ -42,6 +42,7 @@ import {
   canDeploy,
   claimName,
   envStatus,
+  freeLanes,
   holds,
   laneOf,
   scopeName,
@@ -158,7 +159,7 @@ function Hero({ env, me, now, onClaim }: { env: Environment; me: Me; now: number
             {services.length > 0 ? (
               <div>
                 <p className="text-sm text-base-content/60">
-                  {services.length} service sedang dipakai. Service lain di env ini masih bisa di-claim.
+                  {services.length} service sedang dipakai. {freeLanes(env)}.
                 </p>
                 <ul className="mt-3 divide-y divide-base-content/8 rounded-box border border-base-content/8 bg-base-100/70">
                   {sessions(services).map((x) => (
@@ -403,7 +404,7 @@ function HeroActions({ env, canManage, mine, onClaim, me }: { env: Environment; 
       {!claim && env.active && (
         <button className="btn btn-primary h-12 w-full text-base" onClick={onClaim}>
           <LockIcon width={18} height={18} className="btn-nudge" />
-          {partial ? 'Claim service lain' : `Claim ${env.name.length <= 16 ? env.name : 'env ini'}`}
+          {partial ? 'Claim Backend/Frontend' : `Claim ${env.name.length <= 16 ? env.name : 'env ini'}`}
         </button>
       )}
       {claim && canManage && (
@@ -1000,7 +1001,7 @@ function QueuePanel({ env, me, now }: { env: Environment; me: Me; now: number })
               <div className="min-w-0 flex-1">
                 <Truncate text={`@${q.username}${own ? ' (kamu)' : ''}`} className="text-sm font-medium" />
                 <Truncate
-                  text={`${q.wholeEnv ? 'seluruh env' : q.fe ? 'Frontend' : q.service?.name} · sejak ${ago(q.createdAt, now)}`}
+                  text={`${q.wholeEnv ? 'seluruh env' : q.fe ? 'Frontend' : q.be ? 'Backend' : q.service?.name} · sejak ${ago(q.createdAt, now)}`}
                   className="text-xs text-base-content/55"
                 />
               </div>

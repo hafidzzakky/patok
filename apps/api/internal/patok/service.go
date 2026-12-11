@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -753,7 +754,7 @@ func (s *Service) ClaimMany(ctx context.Context, actor, envName string, in Claim
 			return err
 		}
 		for i, sv := range services {
-			t := target{whole: in.WholeEnv, fe: lanes[i] == LaneFE}
+			t := target{whole: in.WholeEnv, fe: lanes[i] == LaneFE, be: lanes[i] == LaneBE, holder: actor}
 			if sv != nil {
 				t.serviceID = sv.ID
 			}
@@ -765,6 +766,11 @@ func (s *Service) ClaimMany(ctx context.Context, actor, envName string, in Claim
 				return &Error{Status: http.StatusConflict, Code: "env_held", Claim: cur,
 					Message: fmt.Sprintf("frontend %s sedang dipakai @%s (%s) %s; FE hanya satu per env, antre saja",
 						env.Name, cur.Username, cur.name(), cur.Until())}
+			}
+			if t.be && cur.Lane == LaneBE && !strings.EqualFold(cur.Username, actor) {
+				return &Error{Status: http.StatusConflict, Code: "env_held", Claim: cur,
+					Message: fmt.Sprintf("backend %s sedang dipakai @%s (%s) %s; BE hanya satu pemegang per env supaya migrasi database tidak bentrok, antre saja",
+						env.Name, cur.Username, strings.Join(serviceNames(open, cur.Username, LaneBE), ", "), cur.Until())}
 			}
 			if strings.EqualFold(cur.Username, actor) && cur.WholeEnv == in.WholeEnv {
 				return &Error{Status: http.StatusConflict, Code: "already_yours", Claim: cur,
@@ -860,7 +866,7 @@ func (s *Service) ClaimMany(ctx context.Context, actor, envName string, in Claim
 			}
 			created = append(created, claim)
 		}
-		if err := cancelOwnQueue(ctx, tx, env.ID, actor, in.WholeEnv, feCount > 0 || in.Lane == LaneFE, ids, now); err != nil {
+		if err := cancelOwnQueue(ctx, tx, env.ID, actor, in.WholeEnv, feCount > 0 || in.Lane == LaneFE, slices.Contains(lanes, LaneBE), ids, now); err != nil {
 			return err
 		}
 		until := "indefinite"
@@ -875,6 +881,17 @@ func (s *Service) ClaimMany(ctx context.Context, actor, envName string, in Claim
 	}
 	s.emit(webhook, Event{Kind: EventClaimed, Env: envName, Actor: actor, Claim: &created[0], Claims: created})
 	return created, nil
+}
+
+// serviceNames lists what holder holds in one lane, for messages ("payment-svc, cart-svc").
+func serviceNames(open []Claim, holder, lane string) []string {
+	var out []string
+	for i := range open {
+		if open[i].Lane == lane && strings.EqualFold(open[i].Username, holder) {
+			out = append(out, open[i].name())
+		}
+	}
+	return out
 }
 
 // envsHeld counts the other envs of env's group that user holds something in (the per-person limit).
@@ -1156,7 +1173,8 @@ func (s *Service) CICheck(ctx context.Context, in CICheckInput, isAdmin func(str
 	}
 
 	// Without a recognisable project the deploy can only proceed on an env nobody else holds.
-	t := target{whole: service == nil, serviceID: serviceID, fe: service != nil && service.Kind == "fe"}
+	t := target{whole: service == nil, serviceID: serviceID, fe: service != nil && service.Kind == "fe",
+		be: service != nil && service.Kind != "fe", holder: in.User}
 	if c := conflict(env.Claims, t); c != nil {
 		if c.CanDeploy(in.User) {
 			msg := fmt.Sprintf("%s dipegang @%s %s, lanjut deploy", c.Scope(env.Name), c.Username, c.Until())

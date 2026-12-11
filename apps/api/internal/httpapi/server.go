@@ -353,7 +353,7 @@ func (s *Server) joinQueue(c *fiber.Ctx) error {
 	if err := c.BodyParser(&b); err != nil {
 		return bad("body tidak valid")
 	}
-	q, err := s.svc.JoinQueue(c.Context(), auth.CurrentUser(c).Username, c.Params("name"), b.ServiceID, b.WholeEnv, b.Lane == patok.LaneFE)
+	q, err := s.svc.JoinQueue(c.Context(), auth.CurrentUser(c).Username, c.Params("name"), b.ServiceID, b.WholeEnv, b.Lane)
 	if err != nil {
 		return err
 	}

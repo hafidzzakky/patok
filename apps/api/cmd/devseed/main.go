@@ -67,7 +67,7 @@ func run() error {
 		return err
 	}
 	queue := func(user, env string, serviceID int) error {
-		_, err := svc.JoinQueue(ctx, user, env, serviceID, serviceID == 0, false)
+		_, err := svc.JoinQueue(ctx, user, env, serviceID, serviceID == 0, "")
 		return err
 	}
 	deploy := func(user, env, ref, project, status string) error {
@@ -109,12 +109,8 @@ func run() error {
 			Duration: 2 * time.Hour, Branch: "feat/onboarding-v2", Purpose: "UAT dengan PM",
 			Ticket: "ITSM-1201", TicketURL: "https://planner.cloud.microsoft/webui/plan/minerva-sprint/view/board/task/onboarding-v2"}),
 		deploy("citra", "dev-001", "feat/onboarding-v2", "minerva/frontend/web-portal", "success"),
-		// Two BE devs share dev-003, each on their own service.
-		claim("budi", "dev-003", patok.ClaimInput{ServiceID: services["minerva/backend/cart-svc"],
-			Branch: "feat/promo-banner", Purpose: "auto-claim dari pipeline", Source: "ci"}),
-		deploy("budi", "dev-003", "feat/promo-banner", "minerva/backend/cart-svc", "failed"),
-		deploy("budi", "dev-003", "feat/promo-banner", "minerva/backend/cart-svc", "success"),
-		// A BE feature across two services: one claim, one session.
+		// A BE feature across two services: one claim, one session. BE has one holder per env
+		// (shared database, migrations), so dimas holds dev-003's backend.
 		claimMany("dimas", "dev-003", patok.ClaimInput{
 			ServiceIDs: []int{services["minerva/backend/payment-svc"], services["minerva/backend/order-svc"]},
 			Duration:   20 * time.Minute, Branch: "fix/refund-timeout", Members: []string{"irfan"},
@@ -129,12 +125,17 @@ func run() error {
 		deploy("andi", "dev-002", "develop", "minerva/backend/cart-svc", "success"),
 		deploy("hana", "dev-002", "feat/coupon-v1", "minerva/backend/payment-svc", "success"),
 		deploy("fajar", "dev-005", "v2.3.0", "minerva/backend/cart-svc", "success"),
+		// A CI auto-claim: budi deployed cart-svc to dev-005 without claiming first.
+		claim("budi", "dev-005", patok.ClaimInput{ServiceID: services["minerva/backend/cart-svc"],
+			Branch: "feat/promo-banner", Purpose: "auto-claim dari pipeline", Source: "ci"}),
+		deploy("budi", "dev-005", "feat/promo-banner", "minerva/backend/cart-svc", "failed"),
+		deploy("budi", "dev-005", "feat/promo-banner", "minerva/backend/cart-svc", "success"),
 		// A finished feature: its MR was merged, so the claim was released automatically.
 		claim("fajar", "dev-004", patok.ClaimInput{ServiceID: services["minerva/backend/cart-svc"],
 			Branch: "feat/coupon-v2", Purpose: "auto-claim dari pipeline", Source: "ci"}),
 		deploy("fajar", "dev-004", "feat/coupon-v2", "minerva/backend/cart-svc", "success"),
 		merged("minerva/backend/cart-svc", "feat/coupon-v2"),
-		// People waiting: budi for citra's whole dev-001, hana for dimas' payment-svc on dev-003.
+		// People waiting: budi for citra's whole dev-001, hana for dev-003's backend (held by dimas).
 		queue("budi", "dev-001", 0),
 		queue("hana", "dev-003", services["minerva/backend/payment-svc"]),
 		claim("lead", "dev-eva-001", patok.ClaimInput{WholeEnv: true, Duration: 8 * time.Hour, Branch: "release/2.14",
@@ -147,6 +148,6 @@ func run() error {
 		return err
 	}
 	fmt.Println("devseed: sample claims and deployments created")
-	fmt.Println("devseed: dev-002, dev-004, dev-005 and dev-eva-003..005 are free; dev-003 has BE claims from two people (dimas: two at once) and gita on the frontend; dev-002 has a leftover feature branch; log in as any username, e.g. andi")
+	fmt.Println("devseed: dev-002, dev-004 and dev-eva-003..005 are free; dev-003 has dimas on the backend (two services) and gita on the frontend; dev-005 has budi's CI auto-claim; dev-002 has a leftover feature branch; log in as any username, e.g. andi")
 	return nil
 }

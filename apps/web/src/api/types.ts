@@ -116,6 +116,8 @@ export interface QueueEntry {
   wholeEnv: boolean
   /** Waits for the env's frontend lane. */
   fe: boolean
+  /** Waits for the env's backend lane (one holder per env). */
+  be: boolean
   service: ServiceRef | null
   username: string
   createdAt: string

@@ -77,6 +77,23 @@ export const laneOf = (c: Claim): 'be' | 'fe' | undefined => (c.wholeEnv ? undef
 export const feClaim = (env: Environment) =>
   env.claims.find(isFE)
 
+/** What is still free in a partly used env: "Frontend masih kosong", "Backend masih kosong", or none. */
+export function freeLanes(env: Environment): string {
+  const be = env.claims.some((c) => laneOf(c) === 'be')
+  const fe = env.claims.some((c) => laneOf(c) === 'fe')
+  if (be && fe) return 'Backend dan Frontend sedang dipakai'
+  if (be) return 'Frontend masih bisa di-claim'
+  if (fe) return 'Backend masih bisa di-claim'
+  return ''
+}
+
+/**
+ * The backend's holder other than `me`, if any. BE is one holder per env (backend services share
+ * the env's database, so two people's migrations must not meet); the holder may hold several.
+ */
+export const beClaim = (env: Environment, me: User) =>
+  env.claims.find((c) => laneOf(c) === 'be' && c.username.toLowerCase() !== me.username.toLowerCase())
+
 export const sessionExpiring = (s: Session, now: number) => !!s.expiresAt && remaining(s.expiresAt, now) <= EXPIRING_MINUTES
 export const sessionCanDeploy = (s: Session, me: User) => s.claims.some((c) => canDeploy(c, me))
 
