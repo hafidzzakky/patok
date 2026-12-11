@@ -1,0 +1,6 @@
+# pnpm only runs the install scripts of dependencies listed here; esbuild's sets up the binary
+# vite builds with. allowBuilds is read by pnpm 11+, onlyBuiltDependencies by pnpm 10.
+allowBuilds:
+  esbuild: true
+onlyBuiltDependencies:
+  - esbuild
