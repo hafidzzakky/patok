@@ -67,7 +67,8 @@ type Claim struct {
 	ID       int64  `json:"id"`
 	Env      string `json:"env"`
 	WholeEnv bool   `json:"wholeEnv"` // true: locks the whole env; false: only Service
-	// Lane: "be" (one claim per service), "fe" (one per env, Service optional) or "" (whole env).
+	// Lane: "be" (one holder per env, who may hold several services; Service optional),
+	// "fe" (one per env, Service optional) or "" (whole env).
 	Lane          string      `json:"lane"`
 	Service       *ServiceRef `json:"service"`
 	Username      string      `json:"username"`
@@ -176,19 +177,22 @@ func ScopeOf(env string, claims []Claim) string {
 
 // Scope is "dev-003" for a whole-env claim, or "dev-003 (payment-svc)" for a service claim.
 func (c *Claim) Scope(env string) string {
-	if c.WholeEnv || (c.Service == nil && c.Lane != LaneFE) {
+	if c.WholeEnv || (c.Service == nil && c.Lane == "") {
 		return env
 	}
 	return env + " (" + c.name() + ")"
 }
 
-// name is the service a claim covers, or "Frontend" for an FE claim that names none.
+// name is the service a claim covers, or "Frontend"/"Backend" for a lane claim that names none.
 func (c *Claim) name() string {
 	if c.Service != nil {
 		return c.Service.Name
 	}
 	if c.Lane == LaneFE {
 		return "Frontend"
+	}
+	if c.Lane == LaneBE {
+		return "Backend"
 	}
 	return "-"
 }

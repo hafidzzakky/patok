@@ -2,6 +2,7 @@ package patok
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -402,6 +403,144 @@ func (s *Service) CreateService(ctx context.Context, actor string, in ServiceInp
 	return sv, nil
 }
 
+// ServiceItem is one service in an import: a GitLab project path ("minerva/backend/payment-svc")
+// or an object {"project": ..., "name": ..., "kind": "be"|"fe"|"other"}.
+type ServiceItem struct {
+	Project string `json:"project"`
+	Name    string `json:"name"`
+	Kind    string `json:"kind"`
+}
+
+func (it *ServiceItem) UnmarshalJSON(b []byte) error {
+	var project string
+	if err := json.Unmarshal(b, &project); err == nil {
+		*it = ServiceItem{Project: project}
+		return nil
+	}
+	type plain ServiceItem
+	var p plain
+	if err := json.Unmarshal(b, &p); err != nil {
+		return errInvalid("tiap service harus berupa path project GitLab atau objek {\"project\", \"name\", \"kind\"}")
+	}
+	*it = ServiceItem(p)
+	return nil
+}
+
+// ImportResult says what an import did to each service.
+type ImportResult struct {
+	Group   string `json:"group"`
+	Project string `json:"project"`
+	Name    string `json:"name"`
+	Kind    string `json:"kind"`
+	Status  string `json:"status"` // created | updated | unchanged
+}
+
+const maxImport = 1000
+
+// ImportServices registers many services at once, keyed by group slug, so a team with many BE
+// services does not have to add them one by one or wait for each first deploy. Existing services
+// (same group and project) are kept; a name or kind given in the import updates them. Services
+// missing from the import are left alone. All or nothing: one invalid entry rejects the import.
+func (s *Service) ImportServices(ctx context.Context, actor string, in map[string][]ServiceItem) ([]ImportResult, error) {
+	type row struct {
+		ImportResult
+		explicitName, explicitKind bool
+	}
+	var rows []row
+	seen := map[string]bool{}
+	groups := make([]string, 0, len(in))
+	for g := range in {
+		groups = append(groups, g)
+	}
+	sort.Strings(groups)
+	for _, g := range groups {
+		for _, it := range in[g] {
+			project := strings.Trim(strings.TrimSpace(it.Project), "/")
+			if !projectRe.MatchString(project) {
+				return nil, errInvalid("%q bukan path project GitLab lengkap (mis. minerva/backend/payment-svc)", it.Project)
+			}
+			key := g + "\x00" + strings.ToLower(project)
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			r := row{ImportResult: ImportResult{Group: g, Project: project, Name: strings.TrimSpace(it.Name), Kind: strings.ToLower(strings.TrimSpace(it.Kind))}}
+			r.explicitName, r.explicitKind = r.Name != "", r.Kind != ""
+			if !r.explicitName {
+				r.Name = serviceName(project)
+			}
+			if !r.explicitKind {
+				r.Kind = guessKind(project)
+			}
+			if !validKind[r.Kind] {
+				return nil, errInvalid("kind %s harus be, fe, atau other", project)
+			}
+			rows = append(rows, r)
+		}
+	}
+	if len(rows) == 0 {
+		return nil, errInvalid("tidak ada service di JSON")
+	}
+	if len(rows) > maxImport {
+		return nil, errInvalid("maksimal %d service sekali import", maxImport)
+	}
+	out := make([]ImportResult, 0, len(rows))
+	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		groupIDs := map[string]int{}
+		for _, g := range groups {
+			var id int
+			err := tx.QueryRow(ctx, `SELECT id FROM groups WHERE slug = $1`, g).Scan(&id)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return errNotFound("group " + g)
+			}
+			if err != nil {
+				return err
+			}
+			groupIDs[g] = id
+		}
+		counts := map[string]int{}
+		for _, r := range rows {
+			var oldName, oldKind string
+			err := tx.QueryRow(ctx, `SELECT name, kind FROM services WHERE group_id = $1 AND gitlab_project = $2`,
+				groupIDs[r.Group], r.Project).Scan(&oldName, &oldKind)
+			switch {
+			case errors.Is(err, pgx.ErrNoRows):
+				if _, err := tx.Exec(ctx, `INSERT INTO services (group_id, name, gitlab_project, kind, source) VALUES ($1, $2, $3, $4, 'admin')`,
+					groupIDs[r.Group], r.Name, r.Project, r.Kind); err != nil {
+					return err
+				}
+				r.Status = "created"
+			case err != nil:
+				return err
+			default:
+				name, kind := oldName, oldKind
+				if r.explicitName {
+					name = r.Name
+				}
+				if r.explicitKind {
+					kind = r.Kind
+				}
+				r.Name, r.Kind, r.Status = name, kind, "unchanged"
+				if name != oldName || kind != oldKind {
+					if _, err := tx.Exec(ctx, `UPDATE services SET name = $3, kind = $4 WHERE group_id = $1 AND gitlab_project = $2`,
+						groupIDs[r.Group], r.Project, name, kind); err != nil {
+						return err
+					}
+					r.Status = "updated"
+				}
+			}
+			counts[r.Status]++
+			out = append(out, r.ImportResult)
+		}
+		return audit(ctx, tx, actor, "import_services", "", fmt.Sprintf("groups=%s created=%d updated=%d unchanged=%d",
+			strings.Join(groups, ","), counts["created"], counts["updated"], counts["unchanged"]))
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // DeleteService removes a service that no open claim is using.
 func (s *Service) DeleteService(ctx context.Context, actor string, id int) error {
 	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
@@ -494,8 +633,10 @@ type ClaimInput struct {
 	ServiceID  int
 	ServiceIDs []int // several services at once (multi-service claim); merged with ServiceID
 	WholeEnv   bool
-	// Lane picks the rules for service claims: LaneBE (one claim per service) or LaneFE (one per
-	// env; ServiceID optional). Empty: taken from each service's kind (what CI uses).
+	// Lane picks the rules for service claims: LaneBE (one holder per env, who may hold several
+	// services) or LaneFE (one per env). With either, ServiceID is optional: a Backend claim that
+	// names no service covers every BE service of the env. Empty: taken from each service's kind
+	// (what CI uses).
 	Lane      string
 	Branch    string
 	Purpose   string
@@ -663,8 +804,8 @@ func (s *Service) ClaimMany(ctx context.Context, actor, envName string, in Claim
 		return nil, errInvalid("pilih Backend atau Frontend")
 	}
 	switch {
-	case !in.WholeEnv && in.Lane != LaneFE && len(ids) == 0:
-		return nil, errInvalid("pilih service yang di-claim, atau claim seluruh env")
+	case !in.WholeEnv && in.Lane == "" && len(ids) == 0:
+		return nil, errInvalid("pilih Backend, Frontend, atau seluruh env")
 	case in.Lane == LaneFE && len(ids) > 1:
 		return nil, errInvalid("frontend hanya satu per env; pilih satu service FE")
 	case in.WholeEnv && len(ids) > 1:
@@ -786,6 +927,15 @@ func (s *Service) ClaimMany(ctx context.Context, actor, envName string, in Claim
 
 		// The per-person limit counts environments, not claims: several services in one env count once.
 		mine := session(open, actor)
+		// A Backend claim that names no service adds nothing once the actor holds the env's Backend.
+		if in.Lane == LaneBE && services[0] == nil {
+			for _, c := range mine {
+				if c.Lane == LaneBE {
+					return &Error{Status: http.StatusConflict, Code: "already_yours", Claim: &c,
+						Message: fmt.Sprintf("Backend %s sudah kamu pegang; tambah waktunya saja", env.Name)}
+				}
+			}
+		}
 		if len(mine) == 0 {
 			held, err := s.envsHeld(ctx, tx, env, actor, now)
 			if err != nil {

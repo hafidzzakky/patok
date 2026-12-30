@@ -4,6 +4,7 @@ package httpapi
 import (
 	"context"
 	"crypto/subtle"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -72,6 +73,7 @@ func New(svc *patok.Service, a *auth.Auth, gl *gitlab.Client, db *pgxpool.Pool, 
 
 	admin := api.Group("/admin", a.RequireAdmin)
 	admin.Post("/services", s.createService)
+	admin.Post("/services/import", s.importServices)
 	admin.Delete("/services/:id", s.deleteService)
 	admin.Patch("/services/:id", s.updateService)
 	admin.Put("/groups/:slug", s.upsertGroup)
@@ -560,6 +562,23 @@ func (s *Server) upsertGroup(c *fiber.Ctx) error {
 		return err
 	}
 	return c.SendStatus(http.StatusNoContent)
+}
+
+// importServices takes {"<group slug>": ["path/to/project", {"project": ..., "kind": "be"}], ...}.
+func (s *Server) importServices(c *fiber.Ctx) error {
+	var in map[string][]patok.ServiceItem
+	if err := json.Unmarshal(c.Body(), &in); err != nil {
+		var pe *patok.Error
+		if errors.As(err, &pe) {
+			return pe
+		}
+		return bad(`JSON tidak valid: harus berbentuk {"<group>": ["group/path/project", ...]}`)
+	}
+	res, err := s.svc.ImportServices(c.Context(), auth.CurrentUser(c).Username, in)
+	if err != nil {
+		return err
+	}
+	return c.JSON(res)
 }
 
 func (s *Server) createEnv(c *fiber.Ctx) error {

@@ -2,6 +2,7 @@ package patok_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"strings"
@@ -958,9 +959,9 @@ func TestLanes(t *testing.T) {
 	fe := func(ids ...int) patok.ClaimInput { return patok.ClaimInput{Lane: patok.LaneFE, ServiceIDs: ids} }
 	be := func(ids ...int) patok.ClaimInput { return patok.ClaimInput{Lane: patok.LaneBE, ServiceIDs: ids} }
 
-	// Wrong lane for a service, two FEs at once, and BE without a service are refused.
+	// Wrong lane for a service, two FEs at once, and no lane at all are refused.
 	for name, in := range map[string]patok.ClaimInput{
-		"fe service as be": be(web.ID), "be service as fe": fe(pay.ID), "two fe": fe(web.ID, admin.ID), "be without service": be(),
+		"fe service as be": be(web.ID), "be service as fe": fe(pay.ID), "two fe": fe(web.ID, admin.ID), "nothing": {},
 	} {
 		if _, err := svc.ClaimMany(ctx, "andi", "dev-001", in); code(err) != "invalid" {
 			t.Fatalf("%s: want invalid, got %v", name, err)
@@ -1185,4 +1186,106 @@ func TestTransfer(t *testing.T) {
 		t.Fatalf("whole be transfer: %+v %v", got, err)
 	}
 	rec.mu.Lock()
+}
+
+// Teams with many BE services that nobody registered can claim the env's Backend without
+// naming a service: it locks every BE service for one holder, as a named BE claim does.
+func TestBackendWithoutServices(t *testing.T) {
+	svc, _, _ := setup(t)
+	ctx := context.Background()
+	no := func(string) bool { return false }
+	c, err := svc.Claim(ctx, "andi", "dev-001", patok.ClaimInput{Lane: patok.LaneBE, Members: []string{"eka"}})
+	if err != nil || c.Lane != patok.LaneBE || c.Service != nil || c.Scope("dev-001") != "dev-001 (Backend)" {
+		t.Fatalf("be claim without service: %+v %v", c, err)
+	}
+	if _, err := svc.Claim(ctx, "andi", "dev-001", patok.ClaimInput{Lane: patok.LaneBE}); code(err) != "already_yours" {
+		t.Fatalf("second backend claim: %v", err)
+	}
+	// Someone else is refused, whether they name no service or one, and so is their CI.
+	if _, err := svc.Claim(ctx, "budi", "dev-001", patok.ClaimInput{Lane: patok.LaneBE}); code(err) != "env_held" ||
+		!strings.Contains(err.Error(), "@andi (Backend)") {
+		t.Fatalf("other backend holder: %v", err)
+	}
+	if _, err := svc.CICheck(ctx, patok.CICheckInput{Env: "dev-001", User: "budi", Ref: "feat/x", Project: "minerva/backend/new-svc"}, no); code(err) != "env_held" {
+		t.Fatalf("other's ci: %v", err)
+	}
+	// The holder's team deploys any BE service; the holder's own deploy records the service in the session.
+	if res, err := svc.CICheck(ctx, patok.CICheckInput{Env: "dev-001", User: "eka", Ref: "feat/x", Project: "minerva/backend/new-svc"}, no); err != nil || res.Action != "owned" {
+		t.Fatalf("member ci: %+v %v", res, err)
+	}
+	res, err := svc.CICheck(ctx, patok.CICheckInput{Env: "dev-001", User: "andi", Ref: "feat/x", Project: "minerva/backend/other-svc"}, no)
+	if err != nil || res.Action != "auto_claimed" || res.Claim.Service == nil || res.Claim.Lane != patok.LaneBE {
+		t.Fatalf("holder ci: %+v %v", res, err)
+	}
+	// Frontend stays free for others.
+	if _, err := svc.Claim(ctx, "budi", "dev-001", patok.ClaimInput{Lane: patok.LaneFE}); err != nil {
+		t.Fatalf("fe next to backend: %v", err)
+	}
+	// Holding named BE services already, a Backend claim without one adds nothing.
+	pay, _ := svc.CreateService(ctx, "lead", patok.ServiceInput{Group: "minerva", Project: "minerva/backend/payment-svc"})
+	if _, err := svc.Claim(ctx, "citra", "dev-002", patok.ClaimInput{Lane: patok.LaneBE, ServiceID: pay.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Claim(ctx, "citra", "dev-002", patok.ClaimInput{Lane: patok.LaneBE}); code(err) != "already_yours" {
+		t.Fatalf("backend over named services: %v", err)
+	}
+}
+
+func TestImportServices(t *testing.T) {
+	svc, _, _ := setup(t)
+	ctx := context.Background()
+	if _, err := svc.CreateService(ctx, "lead", patok.ServiceInput{Group: "minerva", Project: "minerva/backend/payment-svc"}); err != nil {
+		t.Fatal(err)
+	}
+	var in map[string][]patok.ServiceItem
+	if err := json.Unmarshal([]byte(`{
+		"minerva": ["minerva/backend/cart-svc", "minerva/backend/payment-svc", "minerva/backend/cart-svc",
+			{"project": "minerva/core/ledger", "kind": "be", "name": "Ledger"}],
+		"eva": [{"project": "/eva/frontend/eva-web/"}]
+	}`), &in); err != nil {
+		t.Fatal(err)
+	}
+	res, err := svc.ImportServices(ctx, "lead", in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, r := range res {
+		got[r.Project] = r.Status + " " + r.Kind + " " + r.Name
+	}
+	want := map[string]string{
+		"minerva/backend/cart-svc":    "created be cart-svc",
+		"minerva/backend/payment-svc": "unchanged be payment-svc",
+		"minerva/core/ledger":         "created be Ledger",
+		"eva/frontend/eva-web":        "created fe eva-web",
+	}
+	if len(res) != len(want) {
+		t.Fatalf("results: %+v", res)
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Fatalf("%s: got %q want %q", k, got[k], v)
+		}
+	}
+	// Re-importing with a kind updates; an unknown group or a bad path rejects the whole import.
+	res, err = svc.ImportServices(ctx, "lead", map[string][]patok.ServiceItem{"minerva": {{Project: "minerva/backend/cart-svc", Kind: "other"}}})
+	if err != nil || res[0].Status != "updated" || res[0].Kind != "other" {
+		t.Fatalf("update: %+v %v", res, err)
+	}
+	if _, err := svc.ImportServices(ctx, "lead", map[string][]patok.ServiceItem{"minerva": {{Project: "minerva/x/new-svc"}}, "nope": {{Project: "a/b"}}}); code(err) != "not_found" {
+		t.Fatalf("unknown group: %v", err)
+	}
+	if _, err := svc.ImportServices(ctx, "lead", map[string][]patok.ServiceItem{"minerva": {{Project: "minerva/x/new-svc"}, {Project: "nopath"}}}); code(err) != "invalid" {
+		t.Fatalf("bad path: %v", err)
+	}
+	list, _ := svc.ListServices(ctx, "minerva")
+	for _, sv := range list {
+		if sv.Project == "minerva/x/new-svc" {
+			t.Fatal("failed import left a service behind")
+		}
+	}
+	var bad map[string][]patok.ServiceItem
+	if err := json.Unmarshal([]byte(`{"minerva": [42]}`), &bad); err == nil {
+		t.Fatal("number accepted as a service")
+	}
 }

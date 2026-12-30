@@ -204,6 +204,26 @@ export function useCreateService() {
   })
 }
 
+export interface ImportResult {
+  group: string
+  project: string
+  name: string
+  kind: ServiceKind
+  status: 'created' | 'updated' | 'unchanged'
+}
+
+/** Registers many services at once: {"<group slug>": ["path/to/project", {project, name?, kind?}]}. */
+export function useImportServices() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (input: Record<string, unknown[]>) => post<ImportResult[]>('/api/admin/services/import', input),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['services'] })
+      qc.invalidateQueries({ queryKey: keys.envsAll })
+    },
+  })
+}
+
 export function useUpdateService() {
   const qc = useQueryClient()
   return useMutation({

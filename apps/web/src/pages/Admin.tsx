@@ -1,11 +1,12 @@
 import { useMemo, useState, type CSSProperties, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
-import { useCreateEnvironment, useCreateService, useDeleteService, useEnvironments, useGroups, useServices, useUpdateEnvironment, useUpdateService, useUpsertGroup } from '../api/queries'
+import { useCreateEnvironment, useCreateService, useDeleteService, useEnvironments, useGroups, useImportServices, useServices, useUpdateEnvironment, useUpdateService, useUpsertGroup } from '../api/queries'
 import type { Environment, Group, ServiceKind } from '../api/types'
 import { KIND_LABEL } from '../components/KindBadge'
 import { Avatar } from '../components/Avatar'
 import { PlusIcon, SearchIcon, ServerIcon, UsersIcon, XIcon } from '../components/icons'
 import { Modal } from '../components/Modal'
+import { claimName } from '../components/status'
 import { useToast } from '../components/Toast'
 import { Truncate } from '../components/Truncate'
 import { useCountTo } from '../lib/motion'
@@ -205,6 +206,7 @@ function ServicesList({ group }: { group: Group }) {
   const updateSvc = useUpdateService()
   const toast = useToast()
   const [project, setProject] = useState('')
+  const [importing, setImporting] = useState(false)
 
   function add(e: FormEvent) {
     e.preventDefault()
@@ -278,9 +280,9 @@ function ServicesList({ group }: { group: Group }) {
           ))}
         </ul>
       )}
-      <form onSubmit={add} className="mt-3 flex gap-2">
+      <form onSubmit={add} className="mt-3 flex flex-wrap gap-2">
         <input
-          className="input input-sm h-9 min-w-0 flex-1 font-mono"
+          className="input input-sm h-9 min-w-0 flex-1 basis-full font-mono sm:basis-0"
           value={project}
           onChange={(e) => setProject(e.target.value)}
           placeholder={`${group.slug}/backend/payment-svc`}
@@ -289,9 +291,117 @@ function ServicesList({ group }: { group: Group }) {
         <button className="btn btn-sm h-9 border-base-300 bg-base-100 hover:border-base-content/30 hover:bg-base-200" disabled={!project.trim() || create.isPending}>
           <PlusIcon width={14} height={14} /> Service
         </button>
+        <button
+          type="button"
+          className="btn btn-sm h-9 border-base-300 bg-base-100 hover:border-base-content/30 hover:bg-base-200"
+          onClick={() => setImporting(true)}
+          title="Daftarkan banyak service sekaligus dari JSON"
+        >
+          Import JSON
+        </button>
       </form>
       {create.error && <p className="mt-2 text-sm text-error">{create.error.message}</p>}
+      <ImportServicesModal group={group} open={importing} onClose={() => setImporting(false)} />
     </div>
+  )
+}
+
+const IMPORT_EXAMPLE = (slug: string) => `[
+  "${slug}/backend/payment-svc",
+  "${slug}/backend/cart-svc",
+  { "project": "${slug}/core/ledger", "kind": "be", "name": "ledger" }
+]`
+
+/**
+ * Many services at once, for teams whose BE services are too many to add by hand. A list is for
+ * this group; an object keyed by group slug fills several groups. Existing services are kept.
+ */
+function ImportServicesModal({ group, open, onClose }: { group: Group; open: boolean; onClose: () => void }) {
+  const run = useImportServices()
+  const toast = useToast()
+  const [text, setText] = useState('')
+  const [parseError, setParseError] = useState('')
+
+  function close() {
+    setText('')
+    setParseError('')
+    run.reset()
+    onClose()
+  }
+
+  async function pickFile(file: File | undefined) {
+    if (file) setText(await file.text())
+  }
+
+  function submit(e: FormEvent) {
+    e.preventDefault()
+    let data: unknown
+    try {
+      data = JSON.parse(text)
+    } catch (err) {
+      setParseError(`JSON tidak valid: ${(err as Error).message}`)
+      return
+    }
+    const body = Array.isArray(data) ? { [group.slug]: data } : data
+    if (!body || typeof body !== 'object' || Object.values(body).some((v) => !Array.isArray(v))) {
+      setParseError('Isi berupa daftar service, atau objek {"<group>": [daftar service]}.')
+      return
+    }
+    setParseError('')
+    run.mutate(body as Record<string, unknown[]>, {
+      onSuccess: (res) => {
+        const n = (s: string) => res.filter((r) => r.status === s).length
+        toast(`${n('created')} service ditambahkan, ${n('updated')} diperbarui, ${n('unchanged')} sudah ada`)
+        close()
+      },
+    })
+  }
+
+  return (
+    <Modal
+      open={open}
+      onClose={close}
+      title={`Import service ${group.name}`}
+      description="Daftarkan banyak service sekaligus. Service yang sudah ada tetap; name atau kind yang diisi akan memperbaruinya."
+    >
+      <form onSubmit={submit} className="space-y-4">
+        <label className="block min-w-0 space-y-1.5">
+          <span className="text-sm font-medium">JSON</span>
+          <textarea
+            className="textarea h-48 w-full font-mono text-[13px] leading-relaxed"
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            placeholder={IMPORT_EXAMPLE(group.slug)}
+            spellCheck={false}
+            aria-label={`Daftar service ${group.name} dalam JSON`}
+          />
+          <span className="block text-xs text-base-content/50">
+            Tiap item: path project GitLab, atau {'{ "project", "name", "kind": "be" | "fe" | "other" }'}. Tanpa kind, tipe ditebak
+            dari path. Untuk beberapa group sekaligus: {'{ "minerva": [...], "eva": [...] }'}.
+          </span>
+        </label>
+        <input
+          type="file"
+          accept=".json,application/json"
+          className="file-input file-input-sm w-full"
+          aria-label="Pilih file JSON"
+          onChange={(e) => pickFile(e.target.files?.[0])}
+        />
+        {(parseError || run.error) && (
+          <div role="alert" className="alert alert-error alert-soft text-sm">
+            {parseError || run.error?.message}
+          </div>
+        )}
+        <div className="modal-action mt-2">
+          <button type="button" className="btn btn-ghost" onClick={close}>
+            Batal
+          </button>
+          <button className="btn btn-primary" disabled={!text.trim() || run.isPending}>
+            {run.isPending && <span className="loading loading-spinner loading-sm" />} Import
+          </button>
+        </div>
+      </form>
+    </Modal>
   )
 }
 
@@ -327,7 +437,7 @@ function EnvRow({ env }: { env: Environment }) {
           />
           <span className="truncate">
             {env.claims.length
-              ? env.claims.map((c) => `${c.wholeEnv ? '' : `${c.service?.name}: `}@${c.username}`).join(' · ')
+              ? env.claims.map((c) => `${c.wholeEnv ? '' : `${claimName(c)}: `}@${c.username}`).join(' · ')
               : env.active
                 ? 'Kosong'
                 : 'Nonaktif'}
@@ -348,7 +458,7 @@ function EnvRow({ env }: { env: Environment }) {
                 <div className="min-w-0">
                   <Truncate text={`@${c.username}`} className="text-sm" />
                   <p className="truncate text-xs text-base-content/50">
-                    {c.wholeEnv ? 'seluruh env' : c.service?.name} ·{' '}
+                    {c.wholeEnv ? 'seluruh env' : claimName(c)} ·{' '}
                     {c.expiresAt ? `s/d ${clock(c.expiresAt)}` : 'tanpa batas'}
                     {c.expiresAt && new Date(c.expiresAt).getTime() < now ? ' (habis)' : ''}
                   </p>

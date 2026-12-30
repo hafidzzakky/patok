@@ -25,7 +25,7 @@ GitLab CI deploy job ──► /ci/check ──► Patok API (Go + Fiber) ◄─
 Aturan claim:
 - **Per service atau seluruh env.** Satu env bisa dipakai beberapa orang sekaligus selama service-nya berbeda, mis. @budi memegang `cart-svc` dan @dimas memegang `payment-svc` di `dev-003`. Claim **seluruh env** mengunci semua service; hanya bisa dibuat kalau env sedang tidak dipakai sama sekali.
 - **Beberapa service sekaligus**: fitur BE yang menyentuh beberapa service (mis. `payment-svc` + `order-svc`) cukup satu claim. Semua yang dipegang satu orang di satu env jadi satu **sesi**: anggota tim sama, berakhir di jam yang sama, dan diperpanjang atau dilepas bersamaan (tiap service tetap bisa dilepas sendiri). Deploy service lain lewat pipeline ikut bergabung ke sesi itu.
-- **Service = project GitLab** (`minerva/backend/payment-svc`). Admin mendaftarkannya per group di halaman Admin, atau service **terdaftar otomatis** saat project itu pertama kali di-deploy lewat pipeline.
+- **Service = project GitLab** (`minerva/backend/payment-svc`). Admin mendaftarkannya per group di halaman Admin (satu per satu, atau sekaligus lewat **Import JSON**), atau service **terdaftar otomatis** saat project itu pertama kali di-deploy lewat pipeline. Service tidak wajib terdaftar untuk claim Backend.
 - Claim biasa punya batas waktu (default 4 jam, maksimal 12 jam) dan **dilepas otomatis** saat habis.
 - **Tanpa batas waktu**: untuk tim yang sedang intens di satu env dan tidak mau ditimpa. Env hanya lepas kalau dilepas manual oleh pemegang atau admin. Pengamannya:
   - keperluan wajib diisi, dan ditampilkan ke siapa pun yang pipeline-nya ditolak;
@@ -71,7 +71,7 @@ Bagian ini menjelaskan apa yang terjadi di balik layar, dari developer membuka d
 
 1. **Buka Patok** dan masuk dengan tombol **Masuk dengan GitLab**.
 2. **Cari env yang kosong** di dashboard (titik hijau "Kosong"), per group (Minerva, EVA, ...).
-3. **Patok env-nya**: klik **Claim**, pilih yang di-claim: **Backend** (centang service BE yang akan kamu deploy), **Frontend** (FE env itu), atau **Seluruh env**, lalu durasi (1, 2, 4, atau 8 jam, atau **tanpa batas waktu**), cari branch dan isi keperluan, lalu tambahkan **anggota tim** (dicari dari GitLab) kalau rekan setim juga akan deploy ke sana.
+3. **Patok env-nya**: klik **Claim**, pilih yang di-claim: **Backend** (centang service BE yang akan kamu deploy, atau biarkan kosong untuk memegang semua service BE env itu), **Frontend** (FE env itu), atau **Seluruh env**, lalu durasi (1, 2, 4, atau 8 jam, atau **tanpa batas waktu**), cari branch dan isi keperluan, lalu tambahkan **anggota tim** (dicari dari GitLab) kalau rekan setim juga akan deploy ke sana.
    - Fitur lintas service? Centang semua service-nya dalam satu claim.
    - **Frontend hanya satu per env**: kalau FE env itu sudah di-claim orang lain, kamu tidak bisa claim FE di sana (tombol Claim nonaktif) dan bisa **Antre**.
    - **Backend juga hanya satu pemegang per env**, karena service BE biasanya menjalankan migrasi database dan migrasi dari dua orang di DB yang sama bisa bentrok. Pemegang Backend boleh memegang beberapa service BE sekaligus (centang semua yang dibutuhkan, atau tambahkan lagi nanti; claim-nya digabung ke sesinya), dan anggota timnya ikut boleh deploy. Orang lain tidak bisa claim service BE apa pun di env itu (termasuk auto-claim CI) dan bisa **Antre** untuk Backend. Frontend tetap bisa dipakai orang lain.
@@ -113,7 +113,18 @@ stateDiagram-v2
 Hal yang perlu diketahui:
 - Diagram di atas berlaku untuk **setiap claim**: satu claim seluruh env, atau satu claim per service.
 - **Sesi**: claim service baru milik orang yang sudah memegang service lain di env yang sama (dari web maupun auto-claim CI) bergabung ke sesinya: anggota tim digabung, dan semua claim berdurasi diselaraskan ke jam berakhir yang paling akhir. **+1 jam** dan **Lepas** di kartu/detail berlaku untuk seluruh sesi, dengan satu notifikasi Teams.
-- **Backend, Frontend, seluruh env.** Setiap claim punya jalur (`lane`): `be` (satu pemegang per env, boleh beberapa service), `fe` satu per env, atau seluruh env. Claim Frontend tidak wajib memilih service: kalau group env punya tepat satu service FE, Patok memakainya; kalau ada beberapa, pilih salah satu; kalau belum ada, claim tetap tercatat sebagai "Frontend". Claim Backend butuh service BE yang terdaftar; karena claim manual tidak mendaftarkan service otomatis seperti pipeline, minta admin mendaftarkan service BE di halaman Admin.
+- **Backend, Frontend, seluruh env.** Setiap claim punya jalur (`lane`): `be` (satu pemegang per env, boleh beberapa service), `fe` satu per env, atau seluruh env. Claim Frontend tidak wajib memilih service: kalau group env punya tepat satu service FE, Patok memakainya; kalau ada beberapa, pilih salah satu; kalau belum ada, claim tetap tercatat sebagai "Frontend". Claim Backend juga tidak wajib memilih service: tanpa centang, claim tercatat sebagai "Backend" dan memegang semua service BE env itu, termasuk yang belum terdaftar. Cocok untuk tim dengan banyak service BE. Pemegang dan anggota timnya bebas deploy service BE apa pun; deploy pemegang dari pipeline ikut mendaftarkan dan mencatat service-nya di sesi. Orang lain tetap ditolak, karena Backend satu pemegang per env.
+- **Import service (JSON)**: di halaman Admin, tiap group punya tombol **Import JSON** (tempel teks atau pilih file `.json`). Isinya daftar path project GitLab, atau objek dengan `name`/`kind`:
+
+  ```json
+  [
+    "minerva/backend/payment-svc",
+    "minerva/backend/cart-svc",
+    { "project": "minerva/core/ledger", "kind": "be", "name": "ledger" }
+  ]
+  ```
+
+  Untuk beberapa group sekaligus pakai `{"minerva": [...], "eva": [...]}`. Tanpa `kind`, tipe ditebak dari path. Service yang sudah ada tidak diduplikasi; `name`/`kind` yang diisi memperbaruinya, dan service yang tidak disebut dibiarkan. Satu entri salah membatalkan seluruh import.
 - **Satu service hanya bisa punya satu claim aktif per env, Frontend hanya satu per env, dan claim seluruh env tidak bisa berdampingan dengan claim lain.** Database menjaganya dengan unique index, dan baris env dikunci saat claim dibuat, jadi kalau dua orang menekan Claim bersamaan, hanya satu yang berhasil; yang lain mendapat pesan bahwa env atau service itu baru saja di-claim orang lain.
 - **Claim yang sudah lewat waktu dianggap selesai seketika**, walaupun sweeper (lihat nomor 4) belum sempat menutupnya. Dashboard dan pipeline sudah memperlakukan env itu sebagai kosong.
 - **Pemegang** bisa menambah waktu, mengubah anggota tim, dan melepas. **Anggota tim** hanya boleh deploy. **Admin** bisa menambah waktu dan melepas paksa claim siapa pun.
@@ -578,6 +589,7 @@ Claim, lepas, claim habis, pengingat 30 menit sebelum habis, pengingat harian cl
 | GET | `/api/services?group=`, `/api/users` | session |
 | GET | `/api/gitlab/users?search=`, `/api/gitlab/branches?project=&search=` → `{items, source: "gitlab"\|"patok", needsRelogin}` | session |
 | PUT/POST/PATCH/DELETE | `/api/admin/groups/:slug`, `/api/admin/environments[/:name]`, `/api/admin/services[/:id]` (PATCH `{name?, kind?}`) | session admin |
+| POST | `/api/admin/services/import` `{"<group>": ["path/project", {project, name?, kind?}]}` → status per service (`created`/`updated`/`unchanged`) | session admin |
 | POST | `/ci/check`, `/ci/deployments` | `Authorization: Bearer $CI_TOKEN` |
 | POST | `/webhooks/gitlab` (event Merge request) | `X-Gitlab-Token: $GITLAB_WEBHOOK_SECRET` |
 

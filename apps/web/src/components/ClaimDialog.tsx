@@ -8,7 +8,7 @@ import { BranchCombobox, PeoplePicker } from './Pickers'
 import { KIND_LABEL } from './KindBadge'
 import { QueueButton } from './QueueButton'
 import { Segmented } from './Segmented'
-import { beClaim, canDeploy, feClaim, scopeName, serviceClaims, sessions, wholeClaim } from './status'
+import { beClaim, canDeploy, claimName, feClaim, scopeName, serviceClaims, sessions, wholeClaim } from './status'
 import { NO_TICKET, TicketInputs, hasTicket, ticketError, ticketInfo, type Ticket } from './Ticket'
 import { useToast } from './Toast'
 import { Truncate } from './Truncate'
@@ -100,6 +100,11 @@ export function ClaimDialog({ env: opened, me, policy, onClose }: Props) {
   // My other service claims here: new ones join them (shared members and end time).
   const mySession = sessions(busy).find((x) => x.username.toLowerCase() === me.username.toLowerCase())
   const joining = effectiveScope !== 'env' && !!mySession
+  // Already holding this env's Backend: a claim without services would add nothing.
+  const myBE = !!mySession?.claims.some((c) => c.lane === 'be' || (!c.wholeEnv && !c.lane && c.service?.kind !== 'fe'))
+  // A Backend claim without services covers all of them.
+  const beAll = beHeld.some((c) => !c.service)
+  const beNames = beHeld.map(claimName).join(', ')
   const branchProject =
     effectiveScope === 'env'
       ? list.find((s) => s.id === envServiceId)?.project
@@ -117,7 +122,7 @@ export function ClaimDialog({ env: opened, me, policy, onClose }: Props) {
   const until = new Date(untilMs).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
   const ticketErr = ticketError(ticket)
   const ready =
-    (effectiveScope === 'env' || (effectiveScope === 'fe' ? feReady : !be && chosen.length > 0)) && !ticketErr
+    (effectiveScope === 'env' || (effectiveScope === 'fe' ? feReady : !be && (chosen.length > 0 || !myBE))) && !ticketErr
   // Joining my session keeps its ticket unless I type a new one.
   const sessionTicket = joining && mySession && hasTicket(mySession.ticket) ? mySession.ticket : null
 
@@ -146,7 +151,7 @@ export function ClaimDialog({ env: opened, me, policy, onClose }: Props) {
       },
       {
         onSuccess: (cs) => {
-          const target = scopeName(env.name, effectiveScope === 'env' ? [] : cs.map((c) => c.service?.name ?? 'Frontend'))
+          const target = scopeName(env.name, effectiveScope === 'env' ? [] : cs.map(claimName))
           const exp = cs[0]?.expiresAt
           toast(exp ? `${target} di-claim sampai ${clock(exp)}` : `${target} di-claim tanpa batas waktu`)
           onClose()
@@ -167,7 +172,7 @@ export function ClaimDialog({ env: opened, me, policy, onClose }: Props) {
               ? 'Seluruh env terkunci: orang lain tidak bisa deploy apa pun ke sini.'
               : effectiveScope === 'fe'
                 ? 'Frontend env ini jadi milikmu: FE hanya satu per env, jadi orang lain tidak bisa claim FE. Backend tetap bisa dipakai.'
-                : 'Backend env ini jadi milikmu: satu pemegang BE per env supaya migrasi database tidak bentrok. Pilih semua service BE yang kamu butuhkan; Frontend tetap bisa dipakai orang lain.'}
+                : 'Backend env ini jadi milikmu: satu pemegang BE per env supaya migrasi database tidak bentrok. Centang service yang akan kamu deploy, atau biarkan kosong untuk memegang semua service BE; Frontend tetap bisa dipakai orang lain.'}
           </p>
         </div>
 
@@ -210,7 +215,15 @@ export function ClaimDialog({ env: opened, me, policy, onClose }: Props) {
                 Service BE <span className="font-normal text-base-content/50">· satu pemegang per env</span>
               </>
             }
-            hint={beList.length > 0 && !be ? 'Project GitLab yang akan kamu deploy. Fitur lintas service? Pilih semuanya sekaligus.' : undefined}
+            hint={
+              be
+                ? undefined
+                : myBE && chosen.length === 0
+                  ? 'Backend env ini sudah kamu pegang; centang service untuk mencatat yang akan kamu deploy.'
+                  : beList.length > 0
+                    ? 'Opsional. Tanpa centang, semua service BE env ini (termasuk yang belum terdaftar) kamu pegang dan deploy-nya tercatat otomatis.'
+                    : undefined
+            }
           >
             {be && env ? (
               <div role="note" className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 rounded-field border border-warning/30 bg-warning/8 px-3 py-2.5 text-sm">
@@ -219,12 +232,13 @@ export function ClaimDialog({ env: opened, me, policy, onClose }: Props) {
                   {canDeploy(be, me) ? (
                     <>
                       Backend {env.name} dipegang <span className="font-medium">@{be.username}</span> dan kamu anggota timnya: langsung
-                      deploy {beHeld.map((c) => c.service?.name).filter(Boolean).join(', ')}. Butuh service lain? Minta @{be.username} menambahkannya.
+                      deploy {beAll ? 'service BE apa pun' : beNames}.
+                      {beAll ? '' : ` Butuh service lain? Minta @${be.username} menambahkannya.`}
                     </>
                   ) : (
                     <>
-                      Backend {env.name} sedang dipakai <span className="font-medium">@{be.username}</span> (
-                      {beHeld.map((c) => c.service?.name).filter(Boolean).join(', ')})
+                      Backend {env.name} sedang dipakai <span className="font-medium">@{be.username}</span>
+                      {beAll ? ' (semua service)' : ` (${beNames})`}
                       {be.expiresAt ? ` sampai ${clock(be.expiresAt)}` : ' tanpa batas waktu'}. BE hanya satu pemegang per env supaya
                       migrasi database tidak bentrok.
                     </>
@@ -242,7 +256,8 @@ export function ClaimDialog({ env: opened, me, policy, onClose }: Props) {
               </div>
             ) : beList.length === 0 ? (
               <p className="rounded-field bg-base-200/60 px-3 py-2.5 text-sm text-base-content/65">
-                Belum ada service BE terdaftar di group ini. Minta admin menambahkannya di halaman Admin, atau claim seluruh env.
+                Belum ada service BE terdaftar di group ini. Claim tetap mengunci semua service backend env ini; deploy dari pipeline
+                mendaftarkan service-nya otomatis, atau admin bisa import daftar service (JSON) di halaman Admin.
               </p>
             ) : (
               <div className="space-y-3">
@@ -485,7 +500,9 @@ export function ClaimDialog({ env: opened, me, policy, onClose }: Props) {
                 : be
                   ? 'Backend sedang dipakai'
                   : chosen.length === 0
-                    ? 'Pilih service'
+                    ? myBE
+                      ? 'Pilih service'
+                      : 'Claim Backend'
                     : chosen.length === 1
                       ? `Claim ${chosen[0].name}`
                       : `Claim ${chosen.length} service`}
