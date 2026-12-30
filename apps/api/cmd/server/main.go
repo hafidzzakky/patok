@@ -16,7 +16,6 @@ import (
 	"github.com/hafidzzakky/patok/apps/api/internal/db"
 	"github.com/hafidzzakky/patok/apps/api/internal/gitlab"
 	"github.com/hafidzzakky/patok/apps/api/internal/httpapi"
-	"github.com/hafidzzakky/patok/apps/api/internal/notify"
 	"github.com/hafidzzakky/patok/apps/api/internal/patok"
 )
 
@@ -46,15 +45,12 @@ func run() error {
 	}
 
 	svc := patok.NewService(pool, patok.Policy{
-		DefaultClaim:       cfg.DefaultClaim,
-		MaxClaim:           cfg.MaxClaim,
-		MaxClaimsPerGroup:  cfg.MaxClaimsPerGroup,
-		ReminderBefore:     cfg.ReminderBefore,
-		AllowIndefinite:    cfg.AllowIndefinite,
-		IndefiniteReminder: cfg.IndefiniteReminder,
-		BaseBranches:       cfg.BaseBranches,
-		TicketURLTemplate:  cfg.TicketURLTemplate,
-	}, notify.NewTeams(cfg.PublicURL, cfg.TicketURLTemplate), cfg.TeamsWebhookURL)
+		DefaultClaim:      cfg.DefaultClaim,
+		MaxClaim:          cfg.MaxClaim,
+		MaxClaimsPerGroup: cfg.MaxClaimsPerGroup,
+		AllowIndefinite:   cfg.AllowIndefinite,
+		TicketURLTemplate: cfg.TicketURLTemplate,
+	})
 	go svc.RunSweeper(ctx, time.Minute)
 
 	authn := auth.New(cfg)
@@ -72,7 +68,7 @@ func run() error {
 		}
 		return gl.SaveToken(ctx, u.Username, tok)
 	}
-	app := httpapi.New(svc, authn, gl, pool, cfg.WebDir, cfg.GitLabWebhookSecret)
+	app := httpapi.New(svc, authn, gl, pool, cfg.WebDir)
 	go func() {
 		<-ctx.Done()
 		_ = app.ShutdownWithTimeout(10 * time.Second)

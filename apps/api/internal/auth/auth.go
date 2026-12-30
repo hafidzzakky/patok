@@ -1,6 +1,5 @@
 // Package auth handles dashboard login (GitLab OAuth, or a dev shortcut) and
-// session cookies. The GitLab username is the identity everywhere, which is what
-// lets CI compare GITLAB_USER_LOGIN against the claim holder.
+// session cookies. The GitLab username is the identity everywhere.
 package auth
 
 import (
@@ -257,15 +256,6 @@ func RequireCSRF(c *fiber.Ctx) error {
 func (a *Auth) RequireAdmin(c *fiber.Ctx) error {
 	if !CurrentUser(c).IsAdmin {
 		return c.Status(http.StatusForbidden).JSON(fiber.Map{"code": "forbidden", "message": "khusus admin"})
-	}
-	return c.Next()
-}
-
-// RequireCI checks the shared CI token sent by the GitLab CI template.
-func (a *Auth) RequireCI(c *fiber.Ctx) error {
-	got := strings.TrimPrefix(c.Get("Authorization"), "Bearer ")
-	if a.cfg.CIToken == "" || subtle.ConstantTimeCompare([]byte(got), []byte(a.cfg.CIToken)) != 1 {
-		return c.Status(http.StatusUnauthorized).JSON(fiber.Map{"code": "unauthorized", "message": "invalid CI token"})
 	}
 	return c.Next()
 }

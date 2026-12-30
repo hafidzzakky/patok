@@ -20,23 +20,12 @@ import (
 //   TEST_DATABASE_URL=postgres://postgres@localhost:5432/patok_test?sslmode=disable go test ./...
 // The database is wiped for every test.
 
-type recorder struct {
-	mu     sync.Mutex
-	events []patok.Event
-}
-
-func (r *recorder) Notify(_ context.Context, _ string, ev patok.Event) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.events = append(r.events, ev)
-}
-
 type clock struct{ t time.Time }
 
 func (c *clock) now() time.Time      { return c.t }
 func (c *clock) add(d time.Duration) { c.t = c.t.Add(d) }
 
-func setup(t *testing.T) (*patok.Service, *clock, *recorder) {
+func setup(t *testing.T) (*patok.Service, *clock) {
 	t.Helper()
 	url := os.Getenv("TEST_DATABASE_URL")
 	if url == "" {
@@ -54,15 +43,12 @@ func setup(t *testing.T) (*patok.Service, *clock, *recorder) {
 	if err := db.Migrate(ctx, pool); err != nil {
 		t.Fatal(err)
 	}
-	rec := &recorder{}
 	svc := patok.NewService(pool, patok.Policy{
-		DefaultClaim: 4 * time.Hour, MaxClaim: 12 * time.Hour, MaxClaimsPerGroup: 2, ReminderBefore: 30 * time.Minute,
-		AllowIndefinite: true, IndefiniteReminder: 24 * time.Hour,
-		BaseBranches: map[string]bool{"main": true, "develop": true},
-	}, rec, "https://example.invalid/webhook")
+		DefaultClaim: 4 * time.Hour, MaxClaim: 12 * time.Hour, MaxClaimsPerGroup: 2, AllowIndefinite: true,
+	})
 	clk := &clock{t: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)}
 	svc.Now = clk.now
-	return svc, clk, rec
+	return svc, clk
 }
 
 func code(err error) string {
@@ -77,7 +63,7 @@ func code(err error) string {
 }
 
 func TestSeededEnvironments(t *testing.T) {
-	svc, _, _ := setup(t)
+	svc, _ := setup(t)
 	envs, err := svc.ListEnvironments(context.Background(), "", false)
 	if err != nil {
 		t.Fatal(err)
@@ -92,7 +78,7 @@ func TestSeededEnvironments(t *testing.T) {
 }
 
 func TestClaimConflictReleaseFlow(t *testing.T) {
-	svc, _, _ := setup(t)
+	svc, _ := setup(t)
 	ctx := context.Background()
 
 	c, err := svc.Claim(ctx, "andi", "dev-001", patok.ClaimInput{WholeEnv: true, Branch: "feat/payment"})
@@ -128,22 +114,14 @@ func TestClaimConflictReleaseFlow(t *testing.T) {
 	}
 }
 
-func TestExpiryFreesEnvAndSweepNotifies(t *testing.T) {
-	svc, clk, rec := setup(t)
+func TestExpiryFreesEnv(t *testing.T) {
+	svc, clk := setup(t)
 	ctx := context.Background()
 
 	if _, err := svc.Claim(ctx, "andi", "dev-002", patok.ClaimInput{WholeEnv: true, Duration: time.Hour}); err != nil {
 		t.Fatal(err)
 	}
-	clk.add(40 * time.Minute)
-	if err := svc.Sweep(ctx); err != nil {
-		t.Fatal(err)
-	}
-	clk.add(time.Minute)
-	if err := svc.Sweep(ctx); err != nil { // reminder must fire only once
-		t.Fatal(err)
-	}
-	clk.add(30 * time.Minute)
+	clk.add(71 * time.Minute)
 
 	// Even before the sweeper runs, an expired claim no longer blocks anyone.
 	e, _ := svc.GetEnvironment(ctx, "dev-002")
@@ -153,23 +131,19 @@ func TestExpiryFreesEnvAndSweepNotifies(t *testing.T) {
 	if _, err := svc.Claim(ctx, "budi", "dev-002", patok.ClaimInput{WholeEnv: true}); err != nil {
 		t.Fatalf("claim after expiry: %v", err)
 	}
-
-	time.Sleep(50 * time.Millisecond) // notifications are async
-	rec.mu.Lock()
-	defer rec.mu.Unlock()
-	var reminders int
-	for _, ev := range rec.events {
-		if ev.Kind == patok.EventExpiring {
-			reminders++
-		}
+	// The sweeper closes expired claims for good.
+	clk.add(5 * time.Hour)
+	if err := svc.Sweep(ctx); err != nil {
+		t.Fatal(err)
 	}
-	if reminders != 1 {
-		t.Fatalf("want exactly 1 reminder, got %d (%+v)", reminders, rec.events)
+	h, err := svc.History(ctx, "dev-002", 10)
+	if err != nil || len(h.Claims) != 2 || h.Claims[0].ReleaseReason == nil || *h.Claims[0].ReleaseReason != "expired" {
+		t.Fatalf("history after sweep: %+v %v", h, err)
 	}
 }
 
 func TestExtendIsCapped(t *testing.T) {
-	svc, _, _ := setup(t)
+	svc, _ := setup(t)
 	ctx := context.Background()
 	c, _ := svc.Claim(ctx, "andi", "dev-003", patok.ClaimInput{WholeEnv: true, Duration: 10 * time.Hour})
 	ext, err := svc.Extend(ctx, "andi", heldID(ctx, svc, "dev-003"), 10*time.Hour, false)
@@ -188,7 +162,7 @@ func TestExtendIsCapped(t *testing.T) {
 }
 
 func TestPerUserLimitIsPerGroup(t *testing.T) {
-	svc, _, _ := setup(t)
+	svc, _ := setup(t)
 	ctx := context.Background()
 	for _, env := range []string{"dev-001", "dev-002"} {
 		if _, err := svc.Claim(ctx, "andi", env, patok.ClaimInput{WholeEnv: true}); err != nil {
@@ -203,63 +177,8 @@ func TestPerUserLimitIsPerGroup(t *testing.T) {
 	}
 }
 
-func TestCICheck(t *testing.T) {
-	svc, _, rec := setup(t)
-	ctx := context.Background()
-	isAdmin := func(u string) bool { return u == "lead" }
-
-	// Free env → auto-claimed for the deployer.
-	res, err := svc.CICheck(ctx, patok.CICheckInput{Env: "dev-005", User: "andi", Ref: "feat/x"}, isAdmin)
-	if err != nil || res.Action != "auto_claimed" || res.Claim.Source != "ci" || res.Claim.Branch != "feat/x" {
-		t.Fatalf("auto claim: %+v %v", res, err)
-	}
-	// Same user → allowed.
-	res, err = svc.CICheck(ctx, patok.CICheckInput{Env: "dev-005", User: "Andi"}, isAdmin)
-	if err != nil || res.Action != "owned" {
-		t.Fatalf("owner: %+v %v", res, err)
-	}
-	// Someone else → denied, with the holder in the message.
-	_, err = svc.CICheck(ctx, patok.CICheckInput{Env: "dev-005", User: "budi"}, isAdmin)
-	var de *patok.Error
-	if !errors.As(err, &de) || de.Code != "env_held" || de.Claim.Username != "andi" {
-		t.Fatalf("other user: %v", err)
-	}
-	// Force by a non-admin → denied.
-	if _, err := svc.CICheck(ctx, patok.CICheckInput{Env: "dev-005", User: "budi", Force: true}, isAdmin); code(err) != "forbidden" {
-		t.Fatalf("non-admin force: %v", err)
-	}
-	// Force by admin → allowed, claim untouched, Teams warned.
-	res, err = svc.CICheck(ctx, patok.CICheckInput{Env: "dev-005", User: "lead", Force: true}, isAdmin)
-	if err != nil || res.Action != "forced" || res.Claim.Username != "andi" {
-		t.Fatalf("admin force: %+v %v", res, err)
-	}
-	// Unknown env.
-	if _, err := svc.CICheck(ctx, patok.CICheckInput{Env: "dev-999", User: "andi"}, isAdmin); code(err) != "not_found" {
-		t.Fatalf("unknown env: %v", err)
-	}
-
-	if _, err := svc.RecordDeployment(ctx, patok.DeploymentInput{Env: "dev-005", User: "andi", Ref: "feat/x", SHA: "abc"}); err != nil {
-		t.Fatal(err)
-	}
-	e, _ := svc.GetEnvironment(ctx, "dev-005")
-	if e.LastDeployment == nil || e.LastDeployment.SHA != "abc" {
-		t.Fatalf("last deployment: %+v", e.LastDeployment)
-	}
-
-	time.Sleep(50 * time.Millisecond)
-	rec.mu.Lock()
-	defer rec.mu.Unlock()
-	var forced bool
-	for _, ev := range rec.events {
-		forced = forced || ev.Kind == patok.EventForced
-	}
-	if !forced {
-		t.Fatal("expected a forced-deploy notification")
-	}
-}
-
 func TestConcurrentClaimsOnlyOneWins(t *testing.T) {
-	svc, _, _ := setup(t)
+	svc, _ := setup(t)
 	ctx := context.Background()
 	users := []string{"u1", "u2", "u3", "u4", "u5", "u6", "u7", "u8"}
 	var wg sync.WaitGroup
@@ -285,7 +204,7 @@ func TestConcurrentClaimsOnlyOneWins(t *testing.T) {
 }
 
 func TestAdminManageEnvironments(t *testing.T) {
-	svc, _, _ := setup(t)
+	svc, _ := setup(t)
 	ctx := context.Background()
 	if err := svc.UpsertGroup(ctx, "lead", patok.GroupInput{Slug: "athena", Name: "Athena"}); err != nil {
 		t.Fatal(err)
@@ -313,7 +232,7 @@ func TestAdminManageEnvironments(t *testing.T) {
 }
 
 func TestIndefiniteClaim(t *testing.T) {
-	svc, clk, rec := setup(t)
+	svc, clk := setup(t)
 	ctx := context.Background()
 
 	if _, err := svc.Claim(ctx, "andi", "dev-003", patok.ClaimInput{WholeEnv: true, Indefinite: true}); code(err) != "invalid" {
@@ -334,7 +253,7 @@ func TestIndefiniteClaim(t *testing.T) {
 		t.Fatalf("extend indefinite: %v", err)
 	}
 
-	// A week later it is still held, and the holder got one reminder per day.
+	// A week later it is still held.
 	for i := 0; i < 7*24; i++ {
 		clk.add(time.Hour)
 		if err := svc.Sweep(ctx); err != nil {
@@ -344,18 +263,6 @@ func TestIndefiniteClaim(t *testing.T) {
 	e, _ := svc.GetEnvironment(ctx, "dev-003")
 	if len(e.Claims) != 1 || e.Claims[0].Username != "andi" {
 		t.Fatalf("indefinite claim disappeared: %+v", e.Claims)
-	}
-	time.Sleep(50 * time.Millisecond)
-	rec.mu.Lock()
-	var still int
-	for _, ev := range rec.events {
-		if ev.Kind == patok.EventStillHeld {
-			still++
-		}
-	}
-	rec.mu.Unlock()
-	if still != 7 {
-		t.Fatalf("want 7 daily reminders, got %d", still)
 	}
 
 	// Counts toward the per-user limit like any other claim.
@@ -380,10 +287,10 @@ func TestIndefiniteDisabledByPolicy(t *testing.T) {
 	if url == "" {
 		t.Skip("TEST_DATABASE_URL not set")
 	}
-	svc, _, _ := setup(t)
+	svc, _ := setup(t)
 	pool, _ := pgxpool.New(context.Background(), url)
 	defer pool.Close()
-	off := patok.NewService(pool, patok.Policy{DefaultClaim: time.Hour, MaxClaim: 2 * time.Hour, MaxClaimsPerGroup: 2}, nil, "")
+	off := patok.NewService(pool, patok.Policy{DefaultClaim: time.Hour, MaxClaim: 2 * time.Hour, MaxClaimsPerGroup: 2})
 	_ = svc
 	if _, err := off.Claim(context.Background(), "andi", "dev-001", patok.ClaimInput{WholeEnv: true, Indefinite: true, Purpose: "x"}); code(err) != "forbidden" {
 		t.Fatalf("want forbidden, got %v", err)
@@ -391,19 +298,21 @@ func TestIndefiniteDisabledByPolicy(t *testing.T) {
 }
 
 func TestMembersCanDeploy(t *testing.T) {
-	svc, _, _ := setup(t)
+	svc, _ := setup(t)
 	ctx := context.Background()
-	isAdmin := func(string) bool { return false }
+	canDeploy := func(user string) bool {
+		e, _ := svc.GetEnvironment(ctx, "dev-eva-002")
+		return len(e.Claims) == 1 && e.Claims[0].CanDeploy(user)
+	}
 
 	if _, err := svc.Claim(ctx, "andi", "dev-eva-002", patok.ClaimInput{WholeEnv: true, Indefinite: true, Purpose: "sprint EVA",
 		Members: []string{"budi"}}); err != nil {
 		t.Fatal(err)
 	}
-	res, err := svc.CICheck(ctx, patok.CICheckInput{Env: "dev-eva-002", User: "BUDI"}, isAdmin)
-	if err != nil || res.Action != "owned" {
-		t.Fatalf("member deploy: %+v %v", res, err)
+	if !canDeploy("BUDI") || canDeploy("citra") {
+		t.Fatal("members decide who may deploy")
 	}
-	_, err = svc.CICheck(ctx, patok.CICheckInput{Env: "dev-eva-002", User: "citra"}, isAdmin)
+	_, err := svc.Claim(ctx, "citra", "dev-eva-002", patok.ClaimInput{WholeEnv: true})
 	var de *patok.Error
 	if !errors.As(err, &de) || de.Code != "env_held" {
 		t.Fatalf("non-member: %v", err)
@@ -421,8 +330,8 @@ func TestMembersCanDeploy(t *testing.T) {
 	if _, err := svc.UpdateMembers(ctx, "andi", heldID(ctx, svc, "dev-eva-002"), []string{"budi", "citra"}, false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.CICheck(ctx, patok.CICheckInput{Env: "dev-eva-002", User: "citra"}, isAdmin); err != nil {
-		t.Fatalf("citra after being added: %v", err)
+	if !canDeploy("citra") {
+		t.Fatal("citra after being added")
 	}
 	if _, err := svc.UpdateMembers(ctx, "andi", heldID(ctx, svc, "dev-eva-002"), []string{"bad user!"}, false); code(err) != "invalid" {
 		t.Fatalf("invalid member: %v", err)
@@ -444,10 +353,8 @@ func releaseEnv(ctx context.Context, svc *patok.Service, actor, env string, isAd
 }
 
 func TestServiceClaims(t *testing.T) {
-	svc, _, rec := setup(t)
+	svc, _ := setup(t)
 	ctx := context.Background()
-	isAdmin := func(u string) bool { return u == "lead" }
-
 	pay, err := svc.CreateService(ctx, "lead", patok.ServiceInput{Group: "minerva", Project: "minerva/backend/payment-svc"})
 	if err != nil || pay.Name != "payment-svc" {
 		t.Fatalf("create service: %+v %v", pay, err)
@@ -487,34 +394,15 @@ func TestServiceClaims(t *testing.T) {
 		t.Fatalf("want 2 open claims, got %+v", e.Claims)
 	}
 
-	// CI: deploying payment-svc is the holder's; another BE project by someone else is denied;
-	// a new FE project is registered and auto-claimed as its own service.
-	res, err := svc.CICheck(ctx, patok.CICheckInput{Env: "dev-001", User: "andi", Project: "minerva/backend/payment-svc"}, isAdmin)
-	if err != nil || res.Action != "owned" {
-		t.Fatalf("owner deploy: %+v %v", res, err)
-	}
-	_, err = svc.CICheck(ctx, patok.CICheckInput{Env: "dev-001", User: "budi", Project: "minerva/backend/order-svc"}, isAdmin)
+	// Another BE service by someone else is refused while andi holds the BE lane.
+	order, _ := svc.CreateService(ctx, "lead", patok.ServiceInput{Group: "minerva", Project: "minerva/backend/order-svc"})
+	_, err = svc.Claim(ctx, "budi", "dev-001", patok.ClaimInput{ServiceID: order.ID})
 	var de *patok.Error
 	if !errors.As(err, &de) || de.Code != "env_held" || !strings.Contains(de.Message, "@andi") {
-		t.Fatalf("other BE project while andi holds the BE lane: %v", err)
-	}
-	res, err = svc.CICheck(ctx, patok.CICheckInput{Env: "dev-001", User: "citra", Project: "minerva/frontend/portal", Ref: "feat/x"}, isAdmin)
-	if err != nil || res.Action != "auto_claimed" || res.Claim.WholeEnv || res.Claim.Service.Name != "portal" {
-		t.Fatalf("auto-claim new service: %+v %v", res, err)
-	}
-	list, _ := svc.ListServices(ctx, "minerva")
-	ci := 0
-	for _, sv := range list {
-		if sv.Source == "ci" {
-			ci++
-		}
-	}
-	// order-svc (denied, but registered on first sight) and portal came from CI.
-	if len(list) != 4 || ci != 2 {
-		t.Fatalf("auto-registered service: %+v", list)
+		t.Fatalf("other BE service while andi holds the BE lane: %v", err)
 	}
 
-	// A whole-env claim blocks every service, and CI for any project.
+	// A whole-env claim blocks every service.
 	if _, err := svc.Release(ctx, "andi", a.ID, false); err != nil {
 		t.Fatal(err)
 	}
@@ -526,27 +414,16 @@ func TestServiceClaims(t *testing.T) {
 	if _, err := svc.Claim(ctx, "eka", "dev-001", patok.ClaimInput{WholeEnv: true, ServiceID: pay.ID}); err != nil {
 		t.Fatalf("whole env with service context: %v", err)
 	}
-	if _, err := svc.CICheck(ctx, patok.CICheckInput{Env: "dev-001", User: "andi", Project: "minerva/backend/cart-svc"}, isAdmin); code(err) != "env_held" {
-		t.Fatalf("CI under whole-env claim: %v", err)
+	if _, err := svc.Claim(ctx, "andi", "dev-001", patok.ClaimInput{ServiceID: cart.ID}); code(err) != "env_held" {
+		t.Fatalf("service under whole-env claim: %v", err)
 	}
 	if err := svc.DeleteService(ctx, "lead", pay.ID); code(err) != "in_use" {
 		t.Fatalf("delete in-use service: %v", err)
 	}
-
-	time.Sleep(50 * time.Millisecond)
-	rec.mu.Lock()
-	defer rec.mu.Unlock()
-	found := false
-	for _, ev := range rec.events {
-		found = found || (ev.Kind == patok.EventClaimed && ev.Claim != nil && ev.Claim.Scope(ev.Env) == "dev-001 (payment-svc)")
-	}
-	if !found {
-		t.Fatal("expected a claimed event scoped to dev-001 (payment-svc)")
-	}
 }
 
 func TestLimitCountsEnvsNotServices(t *testing.T) {
-	svc, _, _ := setup(t)
+	svc, _ := setup(t)
 	ctx := context.Background()
 	var ids []int
 	for _, p := range []string{"minerva/a/one", "minerva/a/two", "minerva/a/three"} {
@@ -571,9 +448,8 @@ func TestLimitCountsEnvsNotServices(t *testing.T) {
 }
 
 func TestMultiServiceSession(t *testing.T) {
-	svc, clk, rec := setup(t)
+	svc, clk := setup(t)
 	ctx := context.Background()
-	isAdmin := func(u string) bool { return u == "lead" }
 	mk := func(p string) *patok.AppService {
 		sv, err := svc.CreateService(ctx, "lead", patok.ServiceInput{Group: "minerva", Project: p})
 		if err != nil {
@@ -589,12 +465,8 @@ func TestMultiServiceSession(t *testing.T) {
 	if err != nil || len(list) != 2 {
 		t.Fatalf("multi claim: %+v %v", list, err)
 	}
-	time.Sleep(50 * time.Millisecond)
-	rec.mu.Lock()
-	last := rec.events[len(rec.events)-1]
-	rec.mu.Unlock()
-	if last.Kind != patok.EventClaimed || last.Scope() != "dev-001 (payment-svc, cart-svc)" {
-		t.Fatalf("combined event: %+v scope=%q", last.Kind, last.Scope())
+	if got := patok.ScopeOf("dev-001", list); got != "dev-001 (payment-svc, cart-svc)" {
+		t.Fatalf("combined scope: %q", got)
 	}
 	// A taken service in the list fails the whole claim.
 	if _, err := svc.ClaimMany(ctx, "budi", "dev-001", patok.ClaimInput{ServiceIDs: []int{order.ID, cart.ID}}); code(err) != "env_held" {
@@ -604,11 +476,10 @@ func TestMultiServiceSession(t *testing.T) {
 		t.Fatalf("nothing of budi's should be created: %d claims", len(e.Claims))
 	}
 
-	// CI deploy of a third service joins the session: same end time (the later one) and members.
+	// A third service joins the session: same end time (the later one) and members.
 	clk.add(30 * time.Minute)
-	res, err := svc.CICheck(ctx, patok.CICheckInput{Env: "dev-001", User: "andi", Project: "minerva/backend/order-svc", Ref: "feat/refund"}, isAdmin)
-	if err != nil || res.Action != "auto_claimed" {
-		t.Fatalf("ci join: %+v %v", res, err)
+	if _, err := svc.Claim(ctx, "andi", "dev-001", patok.ClaimInput{ServiceID: order.ID, Branch: "feat/refund"}); err != nil {
+		t.Fatalf("join session: %v", err)
 	}
 	e, _ := svc.GetEnvironment(ctx, "dev-001")
 	want := clk.t.Add(4 * time.Hour) // default 4h from now is later than the 1h web claim
@@ -617,9 +488,11 @@ func TestMultiServiceSession(t *testing.T) {
 			t.Fatalf("session not aligned: %s until %v members %v (want %v)", c.Service.Name, c.ExpiresAt, c.Members, want)
 		}
 	}
-	// hana (member) may deploy the auto-claimed service too.
-	if res, err := svc.CICheck(ctx, patok.CICheckInput{Env: "dev-001", User: "hana", Project: "minerva/backend/order-svc"}, isAdmin); err != nil || res.Action != "owned" {
-		t.Fatalf("member on joined service: %+v %v", res, err)
+	// hana (member) may deploy the joined service too.
+	for _, c := range e.Claims {
+		if !c.CanDeploy("hana") {
+			t.Fatalf("member on %s", c.Service.Name)
+		}
 	}
 
 	// Session actions: only holder or admin; extend moves all together; members on all.
@@ -654,55 +527,8 @@ func TestMultiServiceSession(t *testing.T) {
 	}
 }
 
-func TestRunningVersions(t *testing.T) {
-	svc, clk, _ := setup(t)
-	ctx := context.Background()
-	isAdmin := func(string) bool { return false }
-	deploy := func(user, project, ref, status string) {
-		t.Helper()
-		if _, err := svc.RecordDeployment(ctx, patok.DeploymentInput{Env: "dev-002", User: user, Project: project, Ref: ref, SHA: "abc", Status: status}); err != nil {
-			t.Fatal(err)
-		}
-		clk.add(time.Minute)
-	}
-	if _, err := svc.CICheck(ctx, patok.CICheckInput{Env: "dev-002", User: "budi", Project: "minerva/backend/payment-svc", Ref: "feat/refund"}, isAdmin); err != nil {
-		t.Fatal(err)
-	}
-	deploy("budi", "minerva/backend/payment-svc", "feat/refund", "success")
-	deploy("budi", "minerva/backend/payment-svc", "feat/broken", "failed") // failed deploys don't change what runs
-	deploy("citra", "minerva/frontend/web-portal", "main", "success")
-	deploy("dimas", "minerva/backend/cart-svc", "v2.3.0", "success")
-
-	e, err := svc.GetEnvironment(ctx, "dev-002")
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := map[string]patok.Running{}
-	for _, r := range e.Running {
-		got[r.Name] = r
-	}
-	if len(got) != 3 || got["payment-svc"].Deploy.Ref != "feat/refund" || got["payment-svc"].Service == nil {
-		t.Fatalf("running: %+v", e.Running)
-	}
-	if !got["payment-svc"].FeatureBranch || got["payment-svc"].Dirty {
-		t.Fatalf("held feature branch should not be dirty: %+v", got["payment-svc"])
-	}
-	if got["web-portal"].FeatureBranch || got["cart-svc"].FeatureBranch {
-		t.Fatalf("main and release tags are base: %+v", e.Running)
-	}
-	if _, err := svc.ReleaseSession(ctx, "budi", "dev-002", "", false); err != nil {
-		t.Fatal(err)
-	}
-	e, _ = svc.GetEnvironment(ctx, "dev-002")
-	for _, r := range e.Running {
-		if r.Name == "payment-svc" && !r.Dirty {
-			t.Fatalf("released feature branch should be dirty: %+v", r)
-		}
-	}
-}
-
 func TestServiceKind(t *testing.T) {
-	svc, _, _ := setup(t)
+	svc, _ := setup(t)
 	ctx := context.Background()
 	cases := map[string]string{
 		"minerva/backend/payment-svc": "be", "minerva/frontend/web-portal": "fe",
@@ -714,13 +540,13 @@ func TestServiceKind(t *testing.T) {
 			t.Fatalf("%s: kind %q, want %q (%v)", project, sv.Kind, want, err)
 		}
 	}
-	// CI-registered services are guessed too; admins can correct the guess.
-	res, err := svc.CICheck(ctx, patok.CICheckInput{Env: "dev-001", User: "andi", Project: "minerva/frontend/admin-console"}, func(string) bool { return false })
-	if err != nil || res.Claim.Service.Kind != "fe" {
-		t.Fatalf("ci service kind: %+v %v", res, err)
+	// Admins can correct the guess.
+	sv, err := svc.CreateService(ctx, "lead", patok.ServiceInput{Group: "minerva", Project: "minerva/frontend/admin-console"})
+	if err != nil || sv.Kind != "fe" {
+		t.Fatalf("service kind: %+v %v", sv, err)
 	}
 	be := "be"
-	up, err := svc.UpdateService(ctx, "lead", res.Claim.Service.ID, patok.ServiceUpdate{Kind: &be})
+	up, err := svc.UpdateService(ctx, "lead", sv.ID, patok.ServiceUpdate{Kind: &be})
 	if err != nil || up.Kind != "be" {
 		t.Fatalf("update kind: %+v %v", up, err)
 	}
@@ -731,7 +557,7 @@ func TestServiceKind(t *testing.T) {
 }
 
 func TestQueue(t *testing.T) {
-	svc, clk, rec := setup(t)
+	svc, _ := setup(t)
 	ctx := context.Background()
 	pay, _ := svc.CreateService(ctx, "lead", patok.ServiceInput{Group: "minerva", Project: "minerva/backend/payment-svc"})
 	cart, _ := svc.CreateService(ctx, "lead", patok.ServiceInput{Group: "minerva", Project: "minerva/backend/cart-svc"})
@@ -773,38 +599,9 @@ func TestQueue(t *testing.T) {
 		t.Fatalf("env queue: %+v", e.Queue)
 	}
 
-	turns := func() []string {
-		time.Sleep(50 * time.Millisecond)
-		rec.mu.Lock()
-		defer rec.mu.Unlock()
-		var out []string
-		for _, ev := range rec.events {
-			if ev.Kind == patok.EventQueueTurn {
-				out = append(out, ev.Actor+" "+ev.Ref)
-			}
-		}
-		return out
-	}
-	// andi releases payment-svc: only budi (first) is told; citra waits for her turn.
+	// The queue is an order to go by, not a reservation: whoever claims first gets it.
 	if err := releaseEnvService(ctx, svc, "andi", "dev-001"); err != nil {
 		t.Fatal(err)
-	}
-	if got := turns(); len(got) != 1 || got[0] != "budi dev-001 (Backend)" {
-		t.Fatalf("turns after release: %v", got)
-	}
-	if err := svc.Sweep(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if got := turns(); len(got) != 1 {
-		t.Fatalf("citra told during budi's turn: %v", got)
-	}
-	// budi didn't claim in time: after the turn, citra is told.
-	clk.add(patok.QueueTurn + time.Minute)
-	if err := svc.Sweep(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if got := turns(); len(got) != 2 || got[1] != "citra dev-001 (Backend)" {
-		t.Fatalf("turns after budi's turn: %v", got)
 	}
 	// Claiming closes your own entry; leaving works for its owner only.
 	if _, err := svc.Claim(ctx, "citra", "dev-001", patok.ClaimInput{ServiceID: pay.ID}); err != nil {
@@ -814,6 +611,12 @@ func TestQueue(t *testing.T) {
 		t.Fatalf("budi removes dimas: %v", err)
 	}
 	if err := svc.LeaveQueue(ctx, "dimas", d.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if e, _ := svc.GetEnvironment(ctx, "dev-001"); len(e.Queue) != 1 || e.Queue[0].Username != "budi" {
+		t.Fatalf("budi still waits: %+v", e.Queue)
+	}
+	if err := svc.LeaveQueue(ctx, "budi", b.ID, false); err != nil {
 		t.Fatal(err)
 	}
 	if e, _ := svc.GetEnvironment(ctx, "dev-001"); len(e.Queue) != 0 {
@@ -826,62 +629,8 @@ func releaseEnvService(ctx context.Context, svc *patok.Service, holder, env stri
 	return err
 }
 
-func TestReleaseMerged(t *testing.T) {
-	svc, _, rec := setup(t)
-	ctx := context.Background()
-	pay, _ := svc.CreateService(ctx, "lead", patok.ServiceInput{Group: "minerva", Project: "minerva/backend/payment-svc"})
-	cart, _ := svc.CreateService(ctx, "lead", patok.ServiceInput{Group: "minerva", Project: "minerva/backend/cart-svc"})
-	must := func(_ any, err error) {
-		t.Helper()
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	// feat/refund on payment-svc in two envs, plus cart-svc on the same branch and payment-svc on another.
-	must(svc.ClaimMany(ctx, "andi", "dev-001", patok.ClaimInput{ServiceIDs: []int{pay.ID, cart.ID}, Branch: "feat/refund", Indefinite: true, Purpose: "x"}))
-	must(svc.Claim(ctx, "andi", "dev-002", patok.ClaimInput{ServiceID: pay.ID, Branch: "feat/refund"}))
-	must(svc.Claim(ctx, "budi", "dev-003", patok.ClaimInput{ServiceID: pay.ID, Branch: "feat/other"}))
-	must(svc.JoinQueue(ctx, "citra", "dev-002", pay.ID, false, ""))
-
-	got, err := svc.ReleaseMerged(ctx, patok.MergeInput{Project: "minerva/backend/payment-svc", Branch: "feat/refund",
-		MergedBy: "lead", URL: "https://gitlab.example/mr/7", Ref: "!7"})
-	if err != nil || len(got) != 2 {
-		t.Fatalf("released %d (%v), want payment-svc on dev-001 and dev-002", len(got), err)
-	}
-	for _, env := range []string{"dev-001", "dev-003"} {
-		if e, _ := svc.GetEnvironment(ctx, env); len(e.Claims) != 1 {
-			t.Fatalf("%s should keep one claim: %+v", env, e.Claims)
-		}
-	}
-	h, _ := svc.History(ctx, "dev-002", 10)
-	if h.Claims[0].ReleaseReason == nil || *h.Claims[0].ReleaseReason != "merged" {
-		t.Fatalf("reason: %+v", h.Claims[0])
-	}
-	time.Sleep(50 * time.Millisecond)
-	rec.mu.Lock()
-	var merged, turn int
-	for _, ev := range rec.events {
-		switch ev.Kind {
-		case patok.EventMerged:
-			merged++
-			if ev.LinkURL == "" {
-				t.Errorf("merged event without MR link")
-			}
-		case patok.EventQueueTurn:
-			turn++
-		}
-	}
-	rec.mu.Unlock()
-	if merged != 2 || turn != 1 {
-		t.Fatalf("events: merged %d (want 2, one per env), queue turns %d (want 1)", merged, turn)
-	}
-	if got, _ := svc.ReleaseMerged(ctx, patok.MergeInput{Project: "minerva/backend/payment-svc", Branch: "feat/refund"}); len(got) != 0 {
-		t.Fatalf("second merge event should be a no-op: %d", len(got))
-	}
-}
-
 func TestTicket(t *testing.T) {
-	svc, _, _ := setup(t)
+	svc, _ := setup(t)
 	ctx := context.Background()
 	pay, _ := svc.CreateService(ctx, "lead", patok.ServiceInput{Group: "minerva", Project: "minerva/backend/payment-svc"})
 	cart, _ := svc.CreateService(ctx, "lead", patok.ServiceInput{Group: "minerva", Project: "minerva/backend/cart-svc"})
@@ -900,9 +649,8 @@ func TestTicket(t *testing.T) {
 	if err != nil || c.Ticket != "ITSM-1234" || c.TicketURL != planner {
 		t.Fatalf("claim with ticket: %+v %v", c, err)
 	}
-	// A CI auto-claim joining the session inherits the ticket.
-	if _, err := svc.CICheck(ctx, patok.CICheckInput{Env: "dev-001", User: "andi", Ref: "feat/x", Project: cart.Project},
-		func(string) bool { return false }); err != nil {
+	// A claim joining the session without a ticket inherits it.
+	if _, err := svc.Claim(ctx, "andi", "dev-001", patok.ClaimInput{ServiceID: cart.ID, Branch: "feat/x"}); err != nil {
 		t.Fatal(err)
 	}
 	e, _ := svc.GetEnvironment(ctx, "dev-001")
@@ -922,11 +670,10 @@ func TestTicket(t *testing.T) {
 	if err != nil || out[0].Ticket != "ITSM-77" || out[0].TicketURL != "https://itsm.example/browse/ITSM-77" {
 		t.Fatalf("link in code field: %+v %v", out, err)
 	}
-	// A CI auto-claim outside a session has no ticket; its holder adds one afterwards.
-	c2, err := svc.CICheck(ctx, patok.CICheckInput{Env: "dev-002", User: "budi", Ref: "feat/y", Project: cart.Project},
-		func(string) bool { return false })
-	if err != nil || c2.Claim.Ticket != "" {
-		t.Fatalf("ci claim: %+v %v", c2, err)
+	// A claim made without a ticket gets one afterwards from its holder.
+	c2, err := svc.Claim(ctx, "budi", "dev-002", patok.ClaimInput{ServiceID: cart.ID, Branch: "feat/y"})
+	if err != nil || c2.Ticket != "" {
+		t.Fatalf("claim without ticket: %+v %v", c2, err)
 	}
 	if out, err := svc.UpdateSessionTicket(ctx, "budi", "dev-002", "", "ITSM-9", "", false); err != nil || out[0].Ticket != "ITSM-9" {
 		t.Fatalf("holder adds ticket later: %+v %v", out, err)
@@ -947,7 +694,7 @@ func TestTicket(t *testing.T) {
 }
 
 func TestLanes(t *testing.T) {
-	svc, _, rec := setup(t)
+	svc, _ := setup(t)
 	ctx := context.Background()
 	pay, _ := svc.CreateService(ctx, "lead", patok.ServiceInput{Group: "minerva", Project: "minerva/backend/payment-svc"})
 	cart, _ := svc.CreateService(ctx, "lead", patok.ServiceInput{Group: "minerva", Project: "minerva/backend/cart-svc"})
@@ -999,11 +746,6 @@ func TestLanes(t *testing.T) {
 	if _, err := svc.Claim(ctx, "dimas", "dev-001", patok.ClaimInput{WholeEnv: true}); code(err) != "env_held" {
 		t.Fatalf("whole env over lanes: %v", err)
 	}
-	// CI deploying another FE project is refused while the FE lane is held.
-	if _, err := svc.CICheck(ctx, patok.CICheckInput{Env: "dev-001", User: "dimas", Ref: "feat/a", Project: admin.Project},
-		func(string) bool { return false }); code(err) != "env_held" {
-		t.Fatalf("ci fe: %v", err)
-	}
 
 	// Queue for the FE lane; queuing for an FE service means the same lane.
 	q, err := svc.JoinQueue(ctx, "budi", "dev-001", 0, false, patok.LaneFE)
@@ -1015,18 +757,6 @@ func TestLanes(t *testing.T) {
 	}
 	if err := releaseEnvService(ctx, svc, "andi", "dev-001"); err != nil {
 		t.Fatal(err)
-	}
-	time.Sleep(50 * time.Millisecond)
-	rec.mu.Lock()
-	var told bool
-	for _, ev := range rec.events {
-		if ev.Kind == patok.EventQueueTurn && ev.Actor == "budi" && ev.Ref == "dev-001 (Frontend)" {
-			told = true
-		}
-	}
-	rec.mu.Unlock()
-	if !told {
-		t.Fatal("budi should be told the frontend is free")
 	}
 	// budi takes it (a different FE project now) and leaves the queue.
 	if c, err := svc.Claim(ctx, "budi", "dev-001", fe(admin.ID)); err != nil || c.Service.ID != admin.ID {
@@ -1049,7 +779,7 @@ func TestLanes(t *testing.T) {
 }
 
 func TestTransfer(t *testing.T) {
-	svc, clk, rec := setup(t)
+	svc, clk := setup(t)
 	ctx := context.Background()
 	pay, _ := svc.CreateService(ctx, "lead", patok.ServiceInput{Group: "minerva", Project: "minerva/backend/payment-svc"})
 	cart, _ := svc.CreateService(ctx, "lead", patok.ServiceInput{Group: "minerva", Project: "minerva/backend/cart-svc"})
@@ -1111,21 +841,6 @@ func TestTransfer(t *testing.T) {
 	if !closed {
 		t.Fatalf("old claim should be closed as transferred: %+v", h.Claims)
 	}
-	time.Sleep(50 * time.Millisecond)
-	rec.mu.Lock()
-	var told, queueTurn bool
-	for _, ev := range rec.events {
-		if ev.Kind == patok.EventTransfer && ev.From == "gita" && ev.Actor == "budi" && ev.By == "" {
-			told = true
-		}
-		if ev.Kind == patok.EventQueueTurn {
-			queueTurn = true
-		}
-	}
-	rec.mu.Unlock()
-	if !told || queueTurn {
-		t.Fatalf("want one transfer event and no queue turn: told=%v queueTurn=%v", told, queueTurn)
-	}
 
 	// The rest of the session with a fresh 3 hours joins budi's session (one end time).
 	got, err = svc.TransferSession(ctx, "gita", "dev-001", patok.TransferInput{To: "budi", Duration: 3 * time.Hour}, notAdmin)
@@ -1150,18 +865,11 @@ func TestTransfer(t *testing.T) {
 		t.Fatalf("limit: %v", err)
 	}
 
-	// An admin can hand over anyone's session; the event names the admin.
-	if _, err := svc.TransferSession(ctx, "lead", "dev-001", patok.TransferInput{Holder: "budi", To: "dimas"}, true); err != nil {
-		t.Fatal(err)
+	// An admin can hand over anyone's session.
+	moved, err := svc.TransferSession(ctx, "lead", "dev-001", patok.TransferInput{Holder: "budi", To: "dimas"}, true)
+	if err != nil || len(moved) != 2 || moved[0].TransferredFrom != "budi" {
+		t.Fatalf("admin transfer: %+v %v", moved, err)
 	}
-	time.Sleep(50 * time.Millisecond)
-	rec.mu.Lock()
-	defer rec.mu.Unlock()
-	last := rec.events[len(rec.events)-1]
-	if last.Kind != patok.EventTransfer || last.By != "lead" || last.From != "budi" || len(last.Claims) != 2 {
-		t.Fatalf("admin transfer event: %+v", last)
-	}
-	rec.mu.Unlock()
 
 	// One BE holder per env: handing over only part of the backend is refused; all of it works.
 	if _, err := svc.Claim(ctx, "dimas", "dev-001", patok.ClaimInput{Lane: patok.LaneBE, ServiceIDs: []int{cart.ID}}); err != nil {
@@ -1185,15 +893,13 @@ func TestTransfer(t *testing.T) {
 	if got, err := svc.TransferSession(ctx, "dimas", "dev-001", patok.TransferInput{To: "eka", ClaimIDs: beIDs}, notAdmin); err != nil || len(got) != 2 {
 		t.Fatalf("whole be transfer: %+v %v", got, err)
 	}
-	rec.mu.Lock()
 }
 
 // Teams with many BE services that nobody registered can claim the env's Backend without
 // naming a service: it locks every BE service for one holder, as a named BE claim does.
 func TestBackendWithoutServices(t *testing.T) {
-	svc, _, _ := setup(t)
+	svc, _ := setup(t)
 	ctx := context.Background()
-	no := func(string) bool { return false }
 	c, err := svc.Claim(ctx, "andi", "dev-001", patok.ClaimInput{Lane: patok.LaneBE, Members: []string{"eka"}})
 	if err != nil || c.Lane != patok.LaneBE || c.Service != nil || c.Scope("dev-001") != "dev-001 (Backend)" {
 		t.Fatalf("be claim without service: %+v %v", c, err)
@@ -1201,21 +907,21 @@ func TestBackendWithoutServices(t *testing.T) {
 	if _, err := svc.Claim(ctx, "andi", "dev-001", patok.ClaimInput{Lane: patok.LaneBE}); code(err) != "already_yours" {
 		t.Fatalf("second backend claim: %v", err)
 	}
-	// Someone else is refused, whether they name no service or one, and so is their CI.
+	// Someone else is refused, whether they name no service or one; the holder's team may deploy.
 	if _, err := svc.Claim(ctx, "budi", "dev-001", patok.ClaimInput{Lane: patok.LaneBE}); code(err) != "env_held" ||
 		!strings.Contains(err.Error(), "@andi (Backend)") {
 		t.Fatalf("other backend holder: %v", err)
 	}
-	if _, err := svc.CICheck(ctx, patok.CICheckInput{Env: "dev-001", User: "budi", Ref: "feat/x", Project: "minerva/backend/new-svc"}, no); code(err) != "env_held" {
-		t.Fatalf("other's ci: %v", err)
+	other, _ := svc.CreateService(ctx, "lead", patok.ServiceInput{Group: "minerva", Project: "minerva/backend/other-svc"})
+	if _, err := svc.Claim(ctx, "budi", "dev-001", patok.ClaimInput{ServiceID: other.ID}); code(err) != "env_held" {
+		t.Fatalf("other's named service: %v", err)
 	}
-	// The holder's team deploys any BE service; the holder's own deploy records the service in the session.
-	if res, err := svc.CICheck(ctx, patok.CICheckInput{Env: "dev-001", User: "eka", Ref: "feat/x", Project: "minerva/backend/new-svc"}, no); err != nil || res.Action != "owned" {
-		t.Fatalf("member ci: %+v %v", res, err)
+	if !c.CanDeploy("eka") {
+		t.Fatal("member deploys under a Backend claim")
 	}
-	res, err := svc.CICheck(ctx, patok.CICheckInput{Env: "dev-001", User: "andi", Ref: "feat/x", Project: "minerva/backend/other-svc"}, no)
-	if err != nil || res.Action != "auto_claimed" || res.Claim.Service == nil || res.Claim.Lane != patok.LaneBE {
-		t.Fatalf("holder ci: %+v %v", res, err)
+	// The holder can still note the services they work on; they join the session.
+	if added, err := svc.Claim(ctx, "andi", "dev-001", patok.ClaimInput{ServiceID: other.ID}); err != nil || added.Lane != patok.LaneBE {
+		t.Fatalf("holder adds a service: %+v %v", added, err)
 	}
 	// Frontend stays free for others.
 	if _, err := svc.Claim(ctx, "budi", "dev-001", patok.ClaimInput{Lane: patok.LaneFE}); err != nil {
@@ -1232,7 +938,7 @@ func TestBackendWithoutServices(t *testing.T) {
 }
 
 func TestImportServices(t *testing.T) {
-	svc, _, _ := setup(t)
+	svc, _ := setup(t)
 	ctx := context.Background()
 	if _, err := svc.CreateService(ctx, "lead", patok.ServiceInput{Group: "minerva", Project: "minerva/backend/payment-svc"}); err != nil {
 		t.Fatal(err)

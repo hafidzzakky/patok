@@ -17,7 +17,7 @@ export const canDeploy = (c: Claim, me: User) => holds(c, me) || c.members.some(
 /** The claim that locks the whole env, if any. */
 export const wholeClaim = (env: Environment) => env.claims.find((c) => c.wholeEnv) ?? null
 
-/** Claims on single services (BE devs sharing an env). */
+/** Lane claims: Backend or Frontend, with or without services. */
 export const serviceClaims = (env: Environment) => env.claims.filter((c) => !c.wholeEnv)
 
 export const isExpiring = (c: Claim, now: number) => remaining(c.expiresAt, now) <= EXPIRING_MINUTES
@@ -101,8 +101,6 @@ export const sessionCanDeploy = (s: Session, me: User) => s.claims.some((c) => c
 export const scopeName = (env: string, names: string[]) =>
   names.length && !names.includes('seluruh env') ? `${env} (${names.join(', ')})` : env
 
-/** Services that still run a feature branch nobody holds any more. */
-export const dirtyServices = (env: Environment) => (env.running ?? []).filter((r) => r.dirty)
 
 /**
  * One status for the whole env card:

@@ -60,10 +60,7 @@ common_env=(
   DATABASE_URL="$DATABASE_URL"
   PORT="$API_PORT"
   PUBLIC_URL="http://localhost:${WEB_PORT}"
-  CI_TOKEN="dev-ci-token"
   ADMIN_USERS="$ADMIN_USERS"
-  TEAMS_WEBHOOK_URL="log"
-  GITLAB_WEBHOOK_SECRET="dev-webhook-secret"
   TICKET_URL_TEMPLATE="${TICKET_URL_TEMPLATE:-https://itsm.example.internal/browse/{code}}"
   TZ="${TZ:-Asia/Jakarta}"
 )
@@ -92,8 +89,6 @@ cat <<EOF
     Patok dev siap:   http://localhost:${WEB_PORT}
     Login           : $( [[ "$MODE" == oauth ]] && echo 'tombol "Masuk dengan GitLab" (GitLab tiruan)' || echo 'ketik username apa saja, mis. andi' )
     Admin           : ${ADMIN_USERS}
-    Notifikasi Teams: tampil di log terminal ini
-    Simulasi deploy : make deploy ENV=dev-003 AS=andi
   └───────────────────────────────────────────────────────────────┘
 
 EOF

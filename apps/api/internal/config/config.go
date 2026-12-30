@@ -13,7 +13,7 @@ type Config struct {
 	Port        string
 	DatabaseURL string
 	// PublicURL is the externally reachable base URL of this service,
-	// used to build the OAuth callback and links in Teams notifications.
+	// used to build the OAuth callback.
 	PublicURL string
 	// WebDir, when set, is served as the SPA (built output of apps/web).
 	WebDir string
@@ -26,50 +26,30 @@ type Config struct {
 	SessionSecret      string
 	AdminUsers         map[string]bool
 
-	// CIToken authenticates GitLab CI jobs calling /api/ci/*.
-	CIToken string
-
 	DefaultClaim      time.Duration
 	MaxClaim          time.Duration
 	MaxClaimsPerGroup int
-	ReminderBefore    time.Duration
 
-	// AllowIndefinite enables claims without a time limit; IndefiniteReminder is how
-	// often their holder is reminded in Teams.
-	AllowIndefinite    bool
-	IndefiniteReminder time.Duration
+	// AllowIndefinite enables claims without a time limit.
+	AllowIndefinite bool
 
-	// BaseBranches are shared branches; a service left on any other ref after its claim ends is
-	// flagged as "dirty" (still running someone's feature branch).
-	BaseBranches map[string]bool
 	// TicketURLTemplate turns a ticket code into a link, e.g. https://itsm.example/browse/{code}.
 	TicketURLTemplate string
-
-	// GitLabWebhookSecret is the "Secret token" of the GitLab webhook (Merge request events) that
-	// releases claims when their MR is merged. Empty disables /webhooks/gitlab.
-	GitLabWebhookSecret string
-
-	// TeamsWebhookURL is the fallback Teams Workflows webhook used when a group has none.
-	TeamsWebhookURL string
 }
 
 func Load() (*Config, error) {
 	c := &Config{
-		Port:                env("PORT", "8080"),
-		DatabaseURL:         env("DATABASE_URL", "postgres://patok:patok@localhost:5432/patok?sslmode=disable"),
-		PublicURL:           strings.TrimRight(env("PUBLIC_URL", "http://localhost:8080"), "/"),
-		WebDir:              env("WEB_DIR", ""),
-		AuthMode:            env("AUTH_MODE", "gitlab"),
-		GitLabURL:           strings.TrimRight(env("GITLAB_URL", ""), "/"),
-		GitLabClientID:      env("GITLAB_CLIENT_ID", ""),
-		GitLabClientSecret:  env("GITLAB_CLIENT_SECRET", ""),
-		SessionSecret:       env("SESSION_SECRET", ""),
-		AdminUsers:          csvSet(env("ADMIN_USERS", "")),
-		CIToken:             env("CI_TOKEN", ""),
-		TeamsWebhookURL:     env("TEAMS_WEBHOOK_URL", ""),
-		GitLabWebhookSecret: env("GITLAB_WEBHOOK_SECRET", ""),
-		BaseBranches:        csvSet(env("BASE_BRANCHES", "main,master,develop,development,staging")),
-		TicketURLTemplate:   env("TICKET_URL_TEMPLATE", ""),
+		Port:               env("PORT", "8080"),
+		DatabaseURL:        env("DATABASE_URL", "postgres://patok:patok@localhost:5432/patok?sslmode=disable"),
+		PublicURL:          strings.TrimRight(env("PUBLIC_URL", "http://localhost:8080"), "/"),
+		WebDir:             env("WEB_DIR", ""),
+		AuthMode:           env("AUTH_MODE", "gitlab"),
+		GitLabURL:          strings.TrimRight(env("GITLAB_URL", ""), "/"),
+		GitLabClientID:     env("GITLAB_CLIENT_ID", ""),
+		GitLabClientSecret: env("GITLAB_CLIENT_SECRET", ""),
+		SessionSecret:      env("SESSION_SECRET", ""),
+		AdminUsers:         csvSet(env("ADMIN_USERS", "")),
+		TicketURLTemplate:  env("TICKET_URL_TEMPLATE", ""),
 	}
 
 	var err error
@@ -79,17 +59,9 @@ func Load() (*Config, error) {
 	if c.MaxClaim, err = minutes("MAX_CLAIM_MINUTES", 720); err != nil {
 		return nil, err
 	}
-	if c.ReminderBefore, err = minutes("REMINDER_BEFORE_MINUTES", 30); err != nil {
-		return nil, err
-	}
 	if c.MaxClaimsPerGroup, err = intEnv("MAX_CLAIMS_PER_USER_PER_GROUP", 2); err != nil {
 		return nil, err
 	}
-	hours, err := intEnv("INDEFINITE_REMINDER_HOURS", 24)
-	if err != nil {
-		return nil, err
-	}
-	c.IndefiniteReminder = time.Duration(hours) * time.Hour
 	switch v := strings.ToLower(env("ALLOW_INDEFINITE_CLAIMS", "true")); v {
 	case "true", "1", "yes":
 		c.AllowIndefinite = true

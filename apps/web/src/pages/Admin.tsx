@@ -51,7 +51,7 @@ export function Admin() {
       <div className="enter flex flex-wrap items-end justify-between gap-4">
         <div className="min-w-0">
           <h1 className="text-2xl font-semibold tracking-tight sm:text-[28px]">Admin</h1>
-          <p className="mt-1 text-base-content/60">Kelola environment, group, dan notifikasi Teams. Perubahan langsung berlaku.</p>
+          <p className="mt-1 text-base-content/60">Kelola environment, group, dan service. Perubahan langsung berlaku.</p>
         </div>
         <div className="flex gap-2">
           <button
@@ -162,10 +162,6 @@ function GroupPanel({
           </h3>
           <p className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-base-content/55">
             <span className="tabular">{total} environment</span>
-            <span className="flex items-center gap-1.5">
-              <span className={`size-1.5 rounded-full ${group.hasWebhook ? 'bg-success' : 'bg-base-content/30'}`} aria-hidden />
-              {group.hasWebhook ? 'Webhook Teams sendiri' : 'Webhook Teams default'}
-            </span>
           </p>
         </div>
         <div className="ml-auto flex gap-2">
@@ -198,7 +194,7 @@ function GroupPanel({
   )
 }
 
-/** The group's services (GitLab projects). Pipelines add theirs on first deploy; admins can add or remove. */
+/** The group's services (GitLab projects). Admins add, import, or remove them. */
 function ServicesList({ group }: { group: Group }) {
   const services = useServices(group.slug)
   const create = useCreateService()
@@ -228,7 +224,7 @@ function ServicesList({ group }: { group: Group }) {
           <ServerIcon width={15} height={15} /> Service
           <span className="font-normal text-base-content/50">{services.data?.length ?? 0}</span>
         </h4>
-        <p className="text-xs text-base-content/50">Otomatis terdaftar saat pertama kali di-deploy lewat pipeline.</p>
+        <p className="text-xs text-base-content/50">Tambah satu per satu, atau sekaligus lewat Import JSON.</p>
       </div>
       {services.data && services.data.length > 0 && (
         <ul className="mt-3 flex flex-wrap gap-2">
@@ -574,7 +570,7 @@ function AddEnvironmentModal({ groupSlug, groups, onClose }: { groupSlug: string
   }
 
   return (
-    <Modal open={open} onClose={onClose} title="Tambah environment" description="Langsung muncul di dashboard dan bisa dipakai pipeline.">
+    <Modal open={open} onClose={onClose} title="Tambah environment" description="Langsung muncul di dashboard dan bisa di-claim.">
       <form onSubmit={submit} className="space-y-4">
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Nama" hint="Huruf kecil, angka, dan '-'">
@@ -620,7 +616,6 @@ function GroupModal({ draft, onClose }: { draft: GroupDraft; onClose: () => void
   const toast = useToast()
   const [slug, setSlug] = useState('')
   const [name, setName] = useState('')
-  const [webhook, setWebhook] = useState('')
   const open = draft !== null
 
   const [lastOpen, setLastOpen] = useState(false)
@@ -629,7 +624,6 @@ function GroupModal({ draft, onClose }: { draft: GroupDraft; onClose: () => void
     if (draft) {
       setSlug(draft.slug)
       setName(draft.name)
-      setWebhook('')
       upsert.reset()
     }
   }
@@ -637,7 +631,7 @@ function GroupModal({ draft, onClose }: { draft: GroupDraft; onClose: () => void
   function submit(e: FormEvent) {
     e.preventDefault()
     upsert.mutate(
-      { slug, name, teamsWebhookUrl: webhook || undefined },
+      { slug, name },
       {
         onSuccess: () => {
           toast(draft?.isNew ? `Group ${name} dibuat` : `Group ${name} disimpan`)
@@ -671,12 +665,6 @@ function GroupModal({ draft, onClose }: { draft: GroupDraft; onClose: () => void
             <input className="input w-full" required value={name} onChange={(e) => setName(e.target.value)} placeholder="Athena" />
           </Field>
         </div>
-        <Field
-          label="Webhook Teams (Workflows)"
-          hint={draft?.isNew ? 'Opsional; tanpa ini notifikasi memakai webhook default' : 'Kosongkan untuk tidak mengubah webhook yang ada'}
-        >
-          <input className="input w-full" type="url" value={webhook} onChange={(e) => setWebhook(e.target.value)} placeholder="https://…" />
-        </Field>
         {upsert.error && (
           <div role="alert" className="alert alert-error alert-soft text-sm">
             {upsert.error.message}

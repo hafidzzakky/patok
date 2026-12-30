@@ -7,7 +7,7 @@ import { GitLabIcon, LockIcon, PatokIcon, RocketIcon, UnlockIcon } from '../comp
 const POINTS: { icon: ReactNode; title: string; text: string }[] = [
   { icon: <UnlockIcon width={16} height={16} />, title: 'Lihat yang kosong', text: 'Status semua env dev, siapa memakai apa, dan sampai kapan.' },
   { icon: <LockIcon width={16} height={16} />, title: 'Patok sebelum deploy', text: 'Tandai env-mu, dengan batas waktu atau tanpa batas untuk tim.' },
-  { icon: <RocketIcon width={16} height={16} />, title: 'Tidak saling timpa', text: 'Pipeline GitLab menolak deploy ke env milik orang lain.' },
+  { icon: <RocketIcon width={16} height={16} />, title: 'Tidak saling timpa', text: 'Lihat siapa memakai env apa sebelum deploy.' },
 ]
 
 export function Login({ next = '/' }: { next?: string }) {
@@ -121,7 +121,7 @@ export function Login({ next = '/' }: { next?: string }) {
                   Masuk dengan GitLab
                 </a>
                 <p className="mt-3 text-center text-[13px] text-base-content/55">
-                  Memakai akun GitLab kantor. Username-nya sama dengan yang dipakai pipeline.
+                  Memakai akun GitLab kantor.
                 </p>
               </>
             )}

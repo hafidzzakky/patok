@@ -221,7 +221,7 @@ export function ClaimDialog({ env: opened, me, policy, onClose }: Props) {
                 : myBE && chosen.length === 0
                   ? 'Backend env ini sudah kamu pegang; centang service untuk mencatat yang akan kamu deploy.'
                   : beList.length > 0
-                    ? 'Opsional. Tanpa centang, semua service BE env ini (termasuk yang belum terdaftar) kamu pegang dan deploy-nya tercatat otomatis.'
+                    ? 'Opsional. Tanpa centang, semua service BE env ini (termasuk yang belum terdaftar) kamu pegang.'
                     : undefined
             }
           >
@@ -256,8 +256,8 @@ export function ClaimDialog({ env: opened, me, policy, onClose }: Props) {
               </div>
             ) : beList.length === 0 ? (
               <p className="rounded-field bg-base-200/60 px-3 py-2.5 text-sm text-base-content/65">
-                Belum ada service BE terdaftar di group ini. Claim tetap mengunci semua service backend env ini; deploy dari pipeline
-                mendaftarkan service-nya otomatis, atau admin bisa import daftar service (JSON) di halaman Admin.
+                Belum ada service BE terdaftar di group ini. Claim tetap mengunci semua service backend env ini; admin bisa
+                mendaftarkan service (atau import daftar JSON) di halaman Admin.
               </p>
             ) : (
               <div className="space-y-3">
@@ -419,8 +419,7 @@ export function ClaimDialog({ env: opened, me, policy, onClose }: Props) {
               <div>
                 <p className="font-medium">Tidak akan dilepas otomatis.</p>
                 <p>
-                  Lepas sendiri kalau sudah selesai; pengingat dikirim ke Teams setiap {policy.indefiniteReminderHours} jam.
-                  Keperluan wajib diisi.
+                  Lepas sendiri kalau sudah selesai. Keperluan wajib diisi.
                 </p>
               </div>
             </div>
@@ -454,7 +453,7 @@ export function ClaimDialog({ env: opened, me, policy, onClose }: Props) {
             ) : sessionTicket && !hasTicket(ticket) ? (
               <>Ikut tiket sesimu: <span className="font-mono font-medium">{ticketInfo(sessionTicket).label}</span>. Isi untuk menggantinya.</>
             ) : (
-              <>Kode tampil di kartu dan notifikasi Teams; semua orang bisa klik untuk membuka tiketnya. Link task Planner: ⋯ → Salin link ke tugas.</>
+              <>Kode tampil di kartu; semua orang bisa klik untuk membuka tiketnya. Link task Planner: ⋯ → Salin link ke tugas.</>
             )
           }
         >

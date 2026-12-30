@@ -58,9 +58,7 @@ export function Dashboard({ me }: { me: Me }) {
               c.ticket?.toLowerCase().includes(q) ||
               c.ticketUrl?.toLowerCase().includes(q) ||
               c.members.some((m) => m.toLowerCase().includes(q)),
-          ) ||
-          // "Where is feat/refund-flow deployed?": match what runs in the env, too.
-          e.running.some((r) => r.deploy.ref.toLowerCase().includes(q) || r.name.toLowerCase().includes(q))),
+          )),
     )
   }, [envs.data, group, onlyMine, query, me.user])
 
@@ -109,7 +107,7 @@ export function Dashboard({ me }: { me: Me }) {
         <div className="enter min-w-0">
           <h1 className="text-2xl font-semibold tracking-tight sm:text-[28px]">Environment dev</h1>
           <p className="mt-1 text-base-content/60">
-            Claim env sebelum deploy. Pipeline menolak deploy ke env milik orang lain.
+            Claim env sebelum deploy, lepas setelah selesai.
           </p>
         </div>
         <dl className="grid w-full grid-cols-2 gap-x-8 gap-y-4 sm:w-auto sm:grid-cols-4">

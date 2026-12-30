@@ -12,9 +12,6 @@ export interface Policy {
   maxClaimMinutes: number
   maxClaimsPerUserPerGroup: number
   allowIndefinite: boolean
-  indefiniteReminderHours: number
-  /** Shared branches; a service left on another ref after its claim ends is flagged. */
-  baseBranches: string[]
   /** Turns a ticket code into a link, e.g. https://itsm.example/browse/{code} ('' = off). */
   ticketUrlTemplate: string
 }
@@ -28,10 +25,9 @@ export interface Group {
   id: number
   slug: string
   name: string
-  hasWebhook: boolean
 }
 
-/** A service: a GitLab project deployed into a group's environments. */
+/** A service: a GitLab project of a group, deployed into its environments. */
 export type ServiceKind = 'be' | 'fe' | 'other'
 
 export interface ServiceRef {
@@ -44,7 +40,7 @@ export interface ServiceRef {
 
 export interface AppService extends ServiceRef {
   group: string
-  /** admin = registered on the Admin page; ci = registered on its first deploy. */
+  /** admin = registered on the Admin page; ci = registered by the old pipeline integration. */
   source: 'admin' | 'ci'
 }
 
@@ -53,7 +49,7 @@ export interface Claim {
   env: string
   /** true: locks the whole env. false: only `service`, others can claim other services. */
   wholeEnv: boolean
-  /** 'be': one claim per service · 'fe': one per env (service optional) · '': whole env. */
+  /** 'be': one holder per env (services optional) · 'fe': one per env (service optional) · '': whole env. */
   lane: '' | 'be' | 'fe'
   /** The service the claim is about (for a whole-env claim: optional, where the branch lives). */
   service: ServiceRef | null
@@ -79,18 +75,6 @@ export interface Claim {
   transferredTo?: string
 }
 
-export interface Deployment {
-  id: number
-  username: string
-  ref: string
-  sha: string
-  project: string
-  pipelineUrl: string
-  status: 'success' | 'failed'
-  forced: boolean
-  deployedAt: string
-}
-
 export interface Environment {
   id: number
   name: string
@@ -102,9 +86,6 @@ export interface Environment {
   active: boolean
   /** Open claims: one whole-env claim, or any number of claims on different services. */
   claims: Claim[]
-  lastDeployment: Deployment | null
-  /** What each service runs in this env: its last successful deploy. */
-  running: Running[]
   /** People waiting for something held here, oldest first. */
   queue: QueueEntry[]
 }
@@ -125,23 +106,8 @@ export interface QueueEntry {
   position: number
 }
 
-/** The version of one service (GitLab project) deployed in an env. */
-export interface Running {
-  /** null when the project is not a registered service. */
-  service: ServiceRef | null
-  project: string
-  name: string
-  kind: ServiceKind
-  deploy: Deployment
-  /** Not a base branch (main, develop, ...) or a release tag. */
-  featureBranch: boolean
-  /** Still on a feature branch although nobody holds the service any more. */
-  dirty: boolean
-}
-
 export interface History {
   claims: Claim[]
-  deployments: Deployment[]
 }
 
 export interface ClaimRequest {
@@ -171,7 +137,6 @@ export interface EnvironmentInput {
 export interface GroupInput {
   slug: string
   name: string
-  teamsWebhookUrl?: string
 }
 
 /** A GitLab user as Patok knows them (avatar URL comes from GitLab). */

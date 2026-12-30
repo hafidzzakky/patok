@@ -5,9 +5,7 @@
 #     --from-literal=DATABASE_URL='postgres://patok:...@postgres.platform:5432/patok?sslmode=disable' \
 #     --from-literal=GITLAB_CLIENT_ID='...' \
 #     --from-literal=GITLAB_CLIENT_SECRET='...' \
-#     --from-literal=SESSION_SECRET="$(openssl rand -hex 32)" \
-#     --from-literal=CI_TOKEN="$(openssl rand -hex 32)" \
-#     --from-literal=TEAMS_WEBHOOK_URL='https://...'
+#     --from-literal=SESSION_SECRET="$(openssl rand -hex 32)"
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -38,7 +36,6 @@ spec:
             - { name: MAX_CLAIM_MINUTES, value: "720" }
             - { name: MAX_CLAIMS_PER_USER_PER_GROUP, value: "2" }
             - { name: ALLOW_INDEFINITE_CLAIMS, value: "true" }
-            - { name: INDEFINITE_REMINDER_HOURS, value: "24" }
           envFrom:
             - secretRef: { name: patok }
           readinessProbe:

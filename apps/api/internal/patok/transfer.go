@@ -38,19 +38,14 @@ func (s *Service) TransferSession(ctx context.Context, actor, envName string, in
 		}
 	}
 	var created, old []Claim
-	var webhook, from string
-	by := ""
+	var from string
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		now := s.Now()
 		env, mine, err := s.withSession(ctx, tx, actor, envName, in.Holder, isAdmin)
 		if err != nil {
 			return err
 		}
-		webhook = env.Webhook
 		from = mine[0].Username
-		if !strings.EqualFold(actor, from) {
-			by = actor
-		}
 		if strings.EqualFold(from, to) {
 			return errInvalid("claim ini sudah milik @%s", to)
 		}
@@ -187,6 +182,5 @@ func (s *Service) TransferSession(ctx context.Context, actor, envName string, in
 	if err != nil {
 		return nil, err
 	}
-	s.emit(webhook, Event{Kind: EventTransfer, Env: envName, Actor: to, From: from, By: by, Claim: &created[0], Claims: created})
 	return created, nil
 }

@@ -4,16 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 )
-
-// QueueTurn is how long the first person in line has to claim a freed service before the next
-// person is told. Nothing is reserved meanwhile; it only keeps Teams from pinging everyone at once.
-const QueueTurn = 15 * time.Minute
 
 const queueSelect = `
 SELECT q.id, e.name, q.whole_env, q.fe, q.be, sv.id, sv.name, sv.gitlab_project, sv.kind, q.username, q.created_at
@@ -182,97 +177,4 @@ func cancelOwnQueue(ctx context.Context, tx pgx.Tx, envID int, actor string, who
 		WHERE environment_id = $1 AND lower(username) = lower($2) AND notified_at IS NULL AND cancelled_at IS NULL
 		  AND ($3 OR service_id = ANY($4) OR ($6 AND fe) OR ($7 AND be))`, envID, actor, wholeEnv, serviceIDs, now, fe, be)
 	return err
-}
-
-// ProcessQueue tells the first person waiting for each freed target in env that it is free.
-// It runs after releases and on every sweep (which also covers expiry and MR merges), and is
-// safe to run concurrently: each env is locked while its queue is processed.
-func (s *Service) ProcessQueue(ctx context.Context, envID int) error {
-	var events []Event
-	var webhook string
-	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		now := s.Now()
-		env, err := s.lockEnv(ctx, tx, `e.id = $1`, envID)
-		if err != nil {
-			return err
-		}
-		webhook = env.Webhook
-		if !env.Active {
-			return nil
-		}
-		open, err := s.openClaims(ctx, tx, env.ID, now)
-		if err != nil {
-			return err
-		}
-		// Targets whose turn is still running: someone was told less than QueueTurn ago.
-		busy := map[int]bool{}
-		rows, err := tx.Query(ctx, `SELECT `+targetKeySQL+` FROM queue WHERE environment_id = $1 AND notified_at > $2`,
-			env.ID, now.Add(-QueueTurn))
-		if err != nil {
-			return err
-		}
-		recent, err := pgx.CollectRows(rows, pgx.RowTo[int])
-		if err != nil {
-			return err
-		}
-		for _, t := range recent {
-			busy[t] = true
-		}
-		rows, err = tx.Query(ctx, queueSelect+`
-			WHERE q.environment_id = $1 AND q.notified_at IS NULL AND q.cancelled_at IS NULL
-			ORDER BY q.created_at, q.id`, env.ID)
-		if err != nil {
-			return err
-		}
-		waiting, err := pgx.CollectRows(rows, scanQueue)
-		if err != nil {
-			return err
-		}
-		for _, q := range waiting {
-			k := q.key()
-			if busy[k] || conflict(open, q.target()) != nil {
-				continue
-			}
-			busy[k] = true // one person per target per turn
-			if _, err := tx.Exec(ctx, `UPDATE queue SET notified_at = $2 WHERE id = $1`, q.ID, now); err != nil {
-				return err
-			}
-			events = append(events, Event{Kind: EventQueueTurn, Env: env.Name, Actor: q.Username, Ref: q.Scope()})
-		}
-		return nil
-	})
-	if err != nil {
-		return err
-	}
-	for _, ev := range events {
-		s.emit(webhook, ev)
-	}
-	return nil
-}
-
-func (s *Service) processQueueByName(ctx context.Context, envName string) {
-	var id int
-	if err := s.db.QueryRow(ctx, `SELECT id FROM environments WHERE name = $1`, envName).Scan(&id); err != nil {
-		return
-	}
-	if err := s.ProcessQueue(ctx, id); err != nil {
-		slog.Warn("queue: process failed", "env", envName, "err", err)
-	}
-}
-
-// processAllQueues runs ProcessQueue for every env somebody is waiting on.
-func (s *Service) processAllQueues(ctx context.Context) error {
-	rows, err := s.db.Query(ctx, `SELECT DISTINCT environment_id FROM queue WHERE notified_at IS NULL AND cancelled_at IS NULL`)
-	if err != nil {
-		return err
-	}
-	ids, err := pgx.CollectRows(rows, pgx.RowTo[int])
-	if err != nil {
-		return err
-	}
-	var errs []error
-	for _, id := range ids {
-		errs = append(errs, s.ProcessQueue(ctx, id))
-	}
-	return errors.Join(errs...)
 }

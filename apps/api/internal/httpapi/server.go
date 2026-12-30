@@ -3,14 +3,12 @@ package httpapi
 
 import (
 	"context"
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -32,19 +30,17 @@ type Server struct {
 	auth *auth.Auth
 	gl   *gitlab.Client
 	db   *pgxpool.Pool
-	// webhookSecret is GitLab's "Secret token" for /webhooks/gitlab; empty disables the route.
-	webhookSecret string
 	// profileMu guards profileRun, the last time names and avatars were refreshed from GitLab.
 	profileMu  sync.Mutex
 	profileRun time.Time
 }
 
-func New(svc *patok.Service, a *auth.Auth, gl *gitlab.Client, db *pgxpool.Pool, webDir, webhookSecret string) *fiber.App {
+func New(svc *patok.Service, a *auth.Auth, gl *gitlab.Client, db *pgxpool.Pool, webDir string) *fiber.App {
 	app := fiber.New(fiber.Config{ErrorHandler: errorHandler, DisableStartupMessage: true})
 	app.Use(recover.New())
 	app.Use(logger.New(logger.Config{Next: func(c *fiber.Ctx) bool { return c.Path() == "/healthz" }}))
 
-	s := &Server{svc: svc, auth: a, gl: gl, db: db, webhookSecret: webhookSecret}
+	s := &Server{svc: svc, auth: a, gl: gl, db: db}
 	app.Get("/healthz", func(c *fiber.Ctx) error { return c.SendString("ok") })
 	a.Routes(app)
 
@@ -79,14 +75,6 @@ func New(svc *patok.Service, a *auth.Auth, gl *gitlab.Client, db *pgxpool.Pool, 
 	admin.Put("/groups/:slug", s.upsertGroup)
 	admin.Post("/environments", s.createEnv)
 	admin.Patch("/environments/:name", s.updateEnv)
-
-	// GitLab webhooks authenticate with the webhook's secret token.
-	app.Post("/webhooks/gitlab", s.gitlabWebhook)
-
-	// CI routes authenticate with the CI token instead of a browser session.
-	ci := app.Group("/ci", a.RequireCI)
-	ci.Post("/check", s.ciCheck)
-	ci.Post("/deployments", s.ciDeployment)
 
 	if webDir != "" {
 		serveSPA(app, webDir)
@@ -134,8 +122,6 @@ func (s *Server) me(c *fiber.Ctx) error {
 			"maxClaimMinutes":          int(p.MaxClaim.Minutes()),
 			"maxClaimsPerUserPerGroup": p.MaxClaimsPerGroup,
 			"allowIndefinite":          p.AllowIndefinite,
-			"indefiniteReminderHours":  int(p.IndefiniteReminder.Hours()),
-			"baseBranches":             sortedKeys(p.BaseBranches),
 			"ticketUrlTemplate":        p.TicketURLTemplate,
 		},
 	})
@@ -374,47 +360,6 @@ func (s *Server) leaveQueue(c *fiber.Ctx) error {
 	return c.SendStatus(http.StatusNoContent)
 }
 
-// gitlabWebhook handles GitLab "Merge request events": when an MR is merged, claims on that
-// project's service held for the MR's source branch are released. Other events are ignored.
-func (s *Server) gitlabWebhook(c *fiber.Ctx) error {
-	if s.webhookSecret == "" {
-		return fiber.ErrNotFound
-	}
-	if subtle.ConstantTimeCompare([]byte(c.Get("X-Gitlab-Token")), []byte(s.webhookSecret)) != 1 {
-		return c.Status(http.StatusUnauthorized).JSON(fiber.Map{"code": "unauthorized", "message": "X-Gitlab-Token salah"})
-	}
-	var ev struct {
-		ObjectKind string `json:"object_kind"`
-		User       struct {
-			Username string `json:"username"`
-		} `json:"user"`
-		Project struct {
-			PathWithNamespace string `json:"path_with_namespace"`
-		} `json:"project"`
-		Attrs struct {
-			Action       string `json:"action"`
-			State        string `json:"state"`
-			SourceBranch string `json:"source_branch"`
-			IID          int    `json:"iid"`
-			URL          string `json:"url"`
-		} `json:"object_attributes"`
-	}
-	if err := c.BodyParser(&ev); err != nil {
-		return bad("payload webhook tidak valid")
-	}
-	if ev.ObjectKind != "merge_request" || ev.Attrs.Action != "merge" {
-		return c.JSON(fiber.Map{"ignored": true})
-	}
-	released, err := s.svc.ReleaseMerged(c.Context(), patok.MergeInput{
-		Project: ev.Project.PathWithNamespace, Branch: ev.Attrs.SourceBranch, MergedBy: ev.User.Username,
-		URL: ev.Attrs.URL, Ref: "!" + strconv.Itoa(ev.Attrs.IID),
-	})
-	if err != nil {
-		return err
-	}
-	return c.JSON(fiber.Map{"released": len(released)})
-}
-
 // ---------------------------------------------------------------- services & people
 
 func (s *Server) listServices(c *fiber.Ctx) error {
@@ -603,39 +548,4 @@ func (s *Server) updateEnv(c *fiber.Ctx) error {
 		return err
 	}
 	return c.JSON(e)
-}
-
-// ---------------------------------------------------------------- CI routes
-
-func (s *Server) ciCheck(c *fiber.Ctx) error {
-	var in patok.CICheckInput
-	if err := c.BodyParser(&in); err != nil {
-		return bad("body tidak valid")
-	}
-	res, err := s.svc.CICheck(c.Context(), in, s.auth.IsAdmin)
-	if err != nil {
-		return err
-	}
-	return c.JSON(res)
-}
-
-func (s *Server) ciDeployment(c *fiber.Ctx) error {
-	var in patok.DeploymentInput
-	if err := c.BodyParser(&in); err != nil {
-		return bad("body tidak valid")
-	}
-	d, err := s.svc.RecordDeployment(c.Context(), in)
-	if err != nil {
-		return err
-	}
-	return c.Status(http.StatusCreated).JSON(d)
-}
-
-func sortedKeys(m map[string]bool) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
 }

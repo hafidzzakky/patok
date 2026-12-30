@@ -22,45 +22,22 @@ type Policy struct {
 	DefaultClaim      time.Duration
 	MaxClaim          time.Duration
 	MaxClaimsPerGroup int
-	ReminderBefore    time.Duration
-	// AllowIndefinite permits claims without a time limit. They are never auto-released;
-	// the holder gets a Teams reminder every IndefiniteReminder instead.
-	AllowIndefinite    bool
-	IndefiniteReminder time.Duration
-	// BaseBranches are the shared branches (lower-cased) a service may be left on after a claim
-	// ends; anything else counts as a feature branch. Release tags (v1.2.3) also count as base.
-	BaseBranches map[string]bool
+	// AllowIndefinite permits claims without a time limit. They are never auto-released.
+	AllowIndefinite bool
 	// TicketURLTemplate turns a ticket code into a link ("https://itsm.example/browse/{code}").
 	TicketURLTemplate string
 }
 
-var releaseTagRe = regexp.MustCompile(`^v?\d+\.\d+`)
-
-// IsFeatureBranch reports whether ref is someone's work in progress rather than a shared branch.
-func (p Policy) IsFeatureBranch(ref string) bool {
-	if ref == "" || releaseTagRe.MatchString(ref) {
-		return false
-	}
-	return !p.BaseBranches[strings.ToLower(ref)]
-}
-
 const maxMembers = 20
 
-// Notifier receives events after they are committed. Implementations must not block for long.
-type Notifier interface {
-	Notify(ctx context.Context, webhookURL string, ev Event)
-}
-
 type Service struct {
-	db       *pgxpool.Pool
-	policy   Policy
-	notifier Notifier
-	fallback string // Teams webhook used when a group has none
-	Now      func() time.Time
+	db     *pgxpool.Pool
+	policy Policy
+	Now    func() time.Time
 }
 
-func NewService(db *pgxpool.Pool, p Policy, n Notifier, fallbackWebhook string) *Service {
-	return &Service{db: db, policy: p, notifier: n, fallback: fallbackWebhook, Now: time.Now}
+func NewService(db *pgxpool.Pool, p Policy) *Service {
+	return &Service{db: db, policy: p, Now: time.Now}
 }
 
 func (s *Service) Policy() Policy { return s.policy }
@@ -68,14 +45,13 @@ func (s *Service) Policy() Policy { return s.policy }
 // ---------------------------------------------------------------- queries
 
 func (s *Service) ListGroups(ctx context.Context) ([]Group, error) {
-	rows, err := s.db.Query(ctx, `SELECT id, slug, name, teams_webhook_url FROM groups ORDER BY id`)
+	rows, err := s.db.Query(ctx, `SELECT id, slug, name FROM groups ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Group, error) {
 		var g Group
-		err := r.Scan(&g.ID, &g.Slug, &g.Name, &g.TeamsWebhookURL)
-		g.HasWebhook = g.TeamsWebhookURL != ""
+		err := r.Scan(&g.ID, &g.Slug, &g.Name)
 		return g, err
 	})
 }
@@ -88,32 +64,17 @@ type querier interface {
 }
 
 const envSelect = `
-SELECT e.id, e.name, g.slug, g.name, e.namespace, e.url, e.description, e.active,
-       d.id, d.username, d.ref, d.sha, d.project, d.pipeline_url, d.status, d.forced, d.deployed_at
+SELECT e.id, e.name, g.slug, g.name, e.namespace, e.url, e.description, e.active
 FROM environments e
-JOIN groups g ON g.id = e.group_id
-LEFT JOIN LATERAL (
-    SELECT * FROM deployments WHERE environment_id = e.id ORDER BY deployed_at DESC, id DESC LIMIT 1
-) d ON true`
+JOIN groups g ON g.id = e.group_id`
 
 func scanEnv(r pgx.CollectableRow) (Environment, error) {
 	var e Environment
-	var (
-		dID                                  *int64
-		dUser, dRef, dSHA, dProj, dPipe, dSt *string
-		dForced                              *bool
-		dAt                                  *time.Time
-	)
-	err := r.Scan(&e.ID, &e.Name, &e.Group, &e.GroupName, &e.Namespace, &e.URL, &e.Description, &e.Active,
-		&dID, &dUser, &dRef, &dSHA, &dProj, &dPipe, &dSt, &dForced, &dAt)
+	err := r.Scan(&e.ID, &e.Name, &e.Group, &e.GroupName, &e.Namespace, &e.URL, &e.Description, &e.Active)
 	if err != nil {
 		return e, err
 	}
 	e.Claims = []Claim{}
-	if dID != nil {
-		e.LastDeployment = &Deployment{ID: *dID, Username: *dUser, Ref: *dRef, SHA: *dSHA, Project: *dProj,
-			PipelineURL: *dPipe, Status: *dSt, Forced: *dForced, DeployedAt: *dAt}
-	}
 	return e, nil
 }
 
@@ -171,75 +132,7 @@ func (s *Service) attachClaims(ctx context.Context, envs []Environment) error {
 			envs[i].Claims = cs
 		}
 	}
-	if err := s.attachRunning(ctx, envs, ids); err != nil {
-		return err
-	}
 	return s.attachQueue(ctx, envs, ids)
-}
-
-// attachRunning fills Environment.Running: per project, the last successful deploy into the env.
-func (s *Service) attachRunning(ctx context.Context, envs []Environment, ids []int) error {
-	rows, err := s.db.Query(ctx, `
-		SELECT DISTINCT ON (d.environment_id, d.project)
-		       d.environment_id, d.id, d.username, d.ref, d.sha, d.project, d.pipeline_url, d.status, d.forced, d.deployed_at,
-		       sv.id, sv.name, sv.kind
-		FROM deployments d
-		JOIN environments e ON e.id = d.environment_id
-		LEFT JOIN services sv ON sv.group_id = e.group_id AND sv.gitlab_project = d.project
-		WHERE d.environment_id = ANY($1) AND d.status = 'success' AND d.project <> ''
-		ORDER BY d.environment_id, d.project, d.deployed_at DESC, d.id DESC`, ids)
-	if err != nil {
-		return err
-	}
-	type row struct {
-		envID int
-		run   Running
-	}
-	list, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (row, error) {
-		var x row
-		d := &x.run.Deploy
-		var svID *int
-		var svName, svKind *string
-		err := r.Scan(&x.envID, &d.ID, &d.Username, &d.Ref, &d.SHA, &d.Project, &d.PipelineURL, &d.Status, &d.Forced,
-			&d.DeployedAt, &svID, &svName, &svKind)
-		x.run.Project = d.Project
-		x.run.Name = serviceName(d.Project)
-		x.run.Kind = guessKind(d.Project)
-		if svID != nil {
-			x.run.Service = &ServiceRef{ID: *svID, Name: *svName, Project: d.Project, Kind: *svKind}
-			x.run.Name = *svName
-			x.run.Kind = *svKind
-		}
-		return x, err
-	})
-	if err != nil {
-		return err
-	}
-	byEnv := map[int][]Running{}
-	for _, x := range list {
-		byEnv[x.envID] = append(byEnv[x.envID], x.run)
-	}
-	for i := range envs {
-		e := &envs[i]
-		e.Running = []Running{}
-		for _, r := range byEnv[e.ID] {
-			r.FeatureBranch = s.policy.IsFeatureBranch(r.Deploy.Ref)
-			r.Dirty = r.FeatureBranch && !heldService(e.Claims, r)
-			e.Running = append(e.Running, r)
-		}
-		sort.SliceStable(e.Running, func(a, b int) bool { return e.Running[a].Name < e.Running[b].Name })
-	}
-	return nil
-}
-
-// heldService reports whether an open claim covers the service: a whole-env claim covers all.
-func heldService(claims []Claim, r Running) bool {
-	for _, c := range claims {
-		if c.WholeEnv || (c.Service != nil && c.Service.Project == r.Project) {
-			return true
-		}
-	}
-	return false
 }
 
 func (s *Service) ListEnvironments(ctx context.Context, group string, includeInactive bool) ([]Environment, error) {
@@ -280,7 +173,7 @@ func (s *Service) History(ctx context.Context, name string, limit int) (*History
 	if err != nil {
 		return nil, err
 	}
-	h := &History{Claims: []Claim{}, Deployments: []Deployment{}}
+	h := &History{Claims: []Claim{}}
 
 	rows, err := s.db.Query(ctx, claimSelect+`
 		WHERE c.environment_id = $1 ORDER BY c.started_at DESC, c.id DESC LIMIT $2`, env.ID, limit)
@@ -288,20 +181,6 @@ func (s *Service) History(ctx context.Context, name string, limit int) (*History
 		return nil, err
 	}
 	if h.Claims, err = pgx.CollectRows(rows, scanClaim); err != nil {
-		return nil, err
-	}
-
-	rows, err = s.db.Query(ctx, `
-		SELECT id, username, ref, sha, project, pipeline_url, status, forced, deployed_at
-		FROM deployments WHERE environment_id = $1 ORDER BY deployed_at DESC, id DESC LIMIT $2`, env.ID, limit)
-	if err != nil {
-		return nil, err
-	}
-	if h.Deployments, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (Deployment, error) {
-		var d Deployment
-		err := r.Scan(&d.ID, &d.Username, &d.Ref, &d.SHA, &d.Project, &d.PipelineURL, &d.Status, &d.Forced, &d.DeployedAt)
-		return d, err
-	}); err != nil {
 		return nil, err
 	}
 	return h, nil
@@ -438,7 +317,7 @@ type ImportResult struct {
 const maxImport = 1000
 
 // ImportServices registers many services at once, keyed by group slug, so a team with many BE
-// services does not have to add them one by one or wait for each first deploy. Existing services
+// services does not have to add them one by one. Existing services
 // (same group and project) are kept; a name or kind given in the import updates them. Services
 // missing from the import are left alone. All or nothing: one invalid entry rejects the import.
 func (s *Service) ImportServices(ctx context.Context, actor string, in map[string][]ServiceItem) ([]ImportResult, error) {
@@ -607,22 +486,6 @@ func (s *Service) UpdateService(ctx context.Context, actor string, id int, in Se
 	return &sv, nil
 }
 
-// serviceForProject finds the group's service for a GitLab project, registering it on first use
-// (source "ci"), so services appear as soon as a pipeline deploys them.
-func (s *Service) serviceForProject(ctx context.Context, groupID int, project string) (*ServiceRef, error) {
-	project = strings.Trim(project, "/")
-	if !projectRe.MatchString(project) {
-		return nil, nil
-	}
-	var sv ServiceRef
-	err := s.db.QueryRow(ctx, `
-		INSERT INTO services (group_id, name, gitlab_project, kind, source) VALUES ($1, $2, $3, $4, 'ci')
-		ON CONFLICT (group_id, gitlab_project) DO UPDATE SET gitlab_project = EXCLUDED.gitlab_project
-		RETURNING id, name, gitlab_project, kind`, groupID, serviceName(project), project, guessKind(project)).
-		Scan(&sv.ID, &sv.Name, &sv.Project, &sv.Kind)
-	return &sv, err
-}
-
 // ---------------------------------------------------------------- claim lifecycle
 
 type ClaimInput struct {
@@ -635,8 +498,7 @@ type ClaimInput struct {
 	WholeEnv   bool
 	// Lane picks the rules for service claims: LaneBE (one holder per env, who may hold several
 	// services) or LaneFE (one per env). With either, ServiceID is optional: a Backend claim that
-	// names no service covers every BE service of the env. Empty: taken from each service's kind
-	// (what CI uses).
+	// names no service covers every BE service of the env. Empty: taken from each service's kind.
 	Lane      string
 	Branch    string
 	Purpose   string
@@ -678,15 +540,14 @@ type lockedEnv struct {
 	Name    string
 	GroupID int
 	Active  bool
-	Webhook string
 }
 
 func (s *Service) lockEnv(ctx context.Context, tx pgx.Tx, where string, arg any) (*lockedEnv, error) {
 	var e lockedEnv
 	err := tx.QueryRow(ctx, `
-		SELECT e.id, e.name, e.group_id, e.active, g.teams_webhook_url
+		SELECT e.id, e.name, e.group_id, e.active
 		FROM environments e JOIN groups g ON g.id = e.group_id
-		WHERE `+where+` FOR UPDATE OF e`, arg).Scan(&e.ID, &e.Name, &e.GroupID, &e.Active, &e.Webhook)
+		WHERE `+where+` FOR UPDATE OF e`, arg).Scan(&e.ID, &e.Name, &e.GroupID, &e.Active)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, errNotFound("environment")
 	}
@@ -772,7 +633,7 @@ func session(open []Claim, holder string) []Claim {
 //
 // Service claims join the holder's session in that env: they share one member list (the union)
 // and timed claims share one end time (the latest). So a BE dev who claims payment-svc for 4 hours
-// and later deploys cart-svc via CI gets both until the same time, extended and released together.
+// and later adds cart-svc gets both until the same time, extended and released together.
 func (s *Service) ClaimMany(ctx context.Context, actor, envName string, in ClaimInput) ([]Claim, error) {
 	var dur time.Duration
 	var err error
@@ -821,7 +682,6 @@ func (s *Service) ClaimMany(ctx context.Context, actor, envName string, in Claim
 		in.Source = "web"
 	}
 	var created []Claim
-	var webhook string
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		now := s.Now()
 		env, err := s.lockEnv(ctx, tx, `e.name = $1`, envName)
@@ -831,7 +691,6 @@ func (s *Service) ClaimMany(ctx context.Context, actor, envName string, in Claim
 		if !env.Active {
 			return errForbidden("%s sedang dinonaktifkan", env.Name)
 		}
-		webhook = env.Webhook
 
 		services := make([]*ServiceRef, 0, len(ids))
 		for _, id := range ids {
@@ -959,7 +818,7 @@ func (s *Service) ClaimMany(ctx context.Context, actor, envName string, in Claim
 			}
 			expiresAt = &exp
 		}
-		// One ticket per session: a new one replaces it, none inherits it (e.g. a CI auto-claim).
+		// One ticket per session: a new one replaces it, a claim made without one inherits it.
 		if ticket == "" && ticketURL == "" {
 			for _, c := range mine {
 				if c.Ticket != "" || c.TicketURL != "" {
@@ -1029,7 +888,6 @@ func (s *Service) ClaimMany(ctx context.Context, actor, envName string, in Claim
 	if err != nil {
 		return nil, err
 	}
-	s.emit(webhook, Event{Kind: EventClaimed, Env: envName, Actor: actor, Claim: &created[0], Claims: created})
 	return created, nil
 }
 
@@ -1090,14 +948,12 @@ func (s *Service) Extend(ctx context.Context, actor string, claimID int64, d tim
 
 func (s *Service) Release(ctx context.Context, actor string, claimID int64, isAdmin bool) (*Claim, error) {
 	var released *Claim
-	var webhook string
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		now := s.Now()
 		env, cur, err := s.lockClaim(ctx, tx, claimID)
 		if err != nil {
 			return err
 		}
-		webhook = env.Webhook
 		reason := "released"
 		if !strings.EqualFold(cur.Username, actor) {
 			if !isAdmin {
@@ -1115,8 +971,6 @@ func (s *Service) Release(ctx context.Context, actor string, claimID int64, isAd
 	if err != nil {
 		return nil, err
 	}
-	s.emit(webhook, Event{Kind: EventReleased, Env: released.Env, Actor: actor, Claim: released})
-	s.processQueueByName(ctx, released.Env)
 	return released, nil
 }
 
@@ -1221,16 +1075,14 @@ func (s *Service) ExtendSession(ctx context.Context, actor, envName, holder stri
 	return out, err
 }
 
-// ReleaseSession releases everything holder holds in env, with one Teams message.
+// ReleaseSession releases everything holder holds in env at once.
 func (s *Service) ReleaseSession(ctx context.Context, actor, envName, holder string, isAdmin bool) ([]Claim, error) {
 	var out []Claim
-	var webhook string
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		env, mine, err := s.withSession(ctx, tx, actor, envName, holder, isAdmin)
 		if err != nil {
 			return err
 		}
-		webhook = env.Webhook
 		reason := "released"
 		if !strings.EqualFold(mine[0].Username, actor) {
 			reason = "admin"
@@ -1245,8 +1097,6 @@ func (s *Service) ReleaseSession(ctx context.Context, actor, envName, holder str
 	if err != nil {
 		return nil, err
 	}
-	s.emit(webhook, Event{Kind: EventReleased, Env: envName, Actor: actor, Claim: &out[0], Claims: out})
-	s.processQueueByName(ctx, envName)
 	return out, nil
 }
 
@@ -1274,193 +1124,14 @@ func (s *Service) UpdateSessionMembers(ctx context.Context, actor, envName, hold
 	return out, err
 }
 
-// ---------------------------------------------------------------- CI integration
-
-type CICheckInput struct {
-	Env         string `json:"env"`
-	User        string `json:"user"`
-	Ref         string `json:"ref"`
-	SHA         string `json:"sha"`
-	Project     string `json:"project"`
-	PipelineURL string `json:"pipelineUrl"`
-	Force       bool   `json:"force"`
-}
-
-type CICheckResult struct {
-	Allowed bool   `json:"allowed"`
-	Action  string `json:"action"` // owned | auto_claimed | forced
-	Message string `json:"message"`
-	Claim   *Claim `json:"claim,omitempty"`
-}
-
-// CICheck decides whether user may deploy project to env right now. The project (CI_PROJECT_PATH)
-// is the service; it is registered on first use.
-//   - env (or that service) held by user or a teammate → allowed
-//   - env and that service free                         → service auto-claimed for user, allowed
-//   - held by someone else (whole env or this service)  → denied, unless force is set by an admin
-func (s *Service) CICheck(ctx context.Context, in CICheckInput, isAdmin func(string) bool) (*CICheckResult, error) {
-	if in.Env == "" || in.User == "" {
-		return nil, errInvalid("env dan user wajib diisi")
-	}
-	env, err := s.GetEnvironment(ctx, in.Env)
-	if err != nil {
-		return nil, err
-	}
-	if !env.Active {
-		return nil, errForbidden("%s sedang dinonaktifkan", env.Name)
-	}
-	var groupID int
-	if err := s.db.QueryRow(ctx, `SELECT group_id FROM environments WHERE id = $1`, env.ID).Scan(&groupID); err != nil {
-		return nil, err
-	}
-	service, err := s.serviceForProject(ctx, groupID, in.Project)
-	if err != nil {
-		return nil, err
-	}
-	serviceID := 0
-	if service != nil {
-		serviceID = service.ID
-	}
-
-	// Without a recognisable project the deploy can only proceed on an env nobody else holds.
-	t := target{whole: service == nil, serviceID: serviceID, fe: service != nil && service.Kind == "fe",
-		be: service != nil && service.Kind != "fe", holder: in.User}
-	if c := conflict(env.Claims, t); c != nil {
-		if c.CanDeploy(in.User) {
-			msg := fmt.Sprintf("%s dipegang @%s %s, lanjut deploy", c.Scope(env.Name), c.Username, c.Until())
-			if !strings.EqualFold(c.Username, in.User) {
-				msg = fmt.Sprintf("@%s anggota tim di claim @%s pada %s, lanjut deploy", in.User, c.Username, c.Scope(env.Name))
-			}
-			return &CICheckResult{Allowed: true, Action: "owned", Claim: c, Message: msg}, nil
-		}
-		if !in.Force {
-			return nil, errHeld(env.Name, c)
-		}
-		if !isAdmin(in.User) {
-			return nil, errForbidden("force deploy hanya untuk admin; %s", errHeld(env.Name, c).Message)
-		}
-		if err := s.auditNow(ctx, in.User, "force_deploy", env.Name,
-			fmt.Sprintf("scope=%s holder=%s ref=%s pipeline=%s", c.Scope(env.Name), c.Username, in.Ref, in.PipelineURL)); err != nil {
-			return nil, err
-		}
-		s.emit(s.groupWebhook(ctx, env.Group), Event{Kind: EventForced, Env: env.Name, Actor: in.User, Claim: c,
-			Ref: in.Ref, PipelineURL: in.PipelineURL})
-		return &CICheckResult{Allowed: true, Action: "forced", Claim: c,
-			Message: fmt.Sprintf("FORCE deploy oleh @%s ke %s yang dipegang @%s", in.User, c.Scope(env.Name), c.Username)}, nil
-	}
-
-	claim, err := s.Claim(ctx, in.User, env.Name, ClaimInput{ServiceID: serviceID, WholeEnv: service == nil,
-		Branch: in.Ref, Purpose: "auto-claim dari pipeline", Source: "ci"})
-	if err != nil {
-		return nil, err
-	}
-	return &CICheckResult{Allowed: true, Action: "auto_claimed", Claim: claim,
-		Message: fmt.Sprintf("%s kosong, otomatis di-claim untuk @%s %s", claim.Scope(env.Name), in.User, claim.Until())}, nil
-}
-
-type DeploymentInput struct {
-	Env         string `json:"env"`
-	User        string `json:"user"`
-	Ref         string `json:"ref"`
-	SHA         string `json:"sha"`
-	Project     string `json:"project"`
-	PipelineURL string `json:"pipelineUrl"`
-	Status      string `json:"status"`
-	Forced      bool   `json:"forced"`
-}
-
-var validStatus = regexp.MustCompile(`^(success|failed)$`)
-
-func (s *Service) RecordDeployment(ctx context.Context, in DeploymentInput) (*Deployment, error) {
-	if in.Status == "" {
-		in.Status = "success"
-	}
-	if !validStatus.MatchString(in.Status) {
-		return nil, errInvalid("status harus success atau failed")
-	}
-	env, err := s.GetEnvironment(ctx, in.Env)
-	if err != nil {
-		return nil, err
-	}
-	d := &Deployment{Username: in.User, Ref: in.Ref, SHA: in.SHA, Project: in.Project,
-		PipelineURL: in.PipelineURL, Status: in.Status, Forced: in.Forced, DeployedAt: s.Now()}
-	err = s.db.QueryRow(ctx, `
-		INSERT INTO deployments (environment_id, username, ref, sha, project, pipeline_url, status, forced, deployed_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
-		env.ID, d.Username, d.Ref, d.SHA, d.Project, d.PipelineURL, d.Status, d.Forced, d.DeployedAt).Scan(&d.ID)
-	if err != nil {
-		return nil, err
-	}
-	s.emit(s.groupWebhook(ctx, env.Group), Event{Kind: EventDeployed, Env: env.Name, Actor: in.User,
-		Ref: in.Ref, SHA: in.SHA, Project: in.Project, PipelineURL: in.PipelineURL, Status: in.Status})
-	return d, nil
-}
-
 // ---------------------------------------------------------------- background sweeps
 
-// Sweep releases expired claims and sends reminders for claims about to expire.
-// It is safe to run from several replicas at once.
+// Sweep releases expired claims. It is safe to run from several replicas at once.
 func (s *Service) Sweep(ctx context.Context) error {
-	now := s.Now()
-	const returning = `RETURNING e.name, g.teams_webhook_url, c.username, c.branch, c.expires_at, c.started_at, c.purpose, c.ticket, c.ticket_url,
-		c.whole_env, c.lane, (SELECT name FROM services WHERE id = c.service_id)`
-	type hit struct {
-		env, webhook string
-		claim        Claim
-	}
-	collect := func(r pgx.CollectableRow) (hit, error) {
-		var h hit
-		var svc *string
-		err := r.Scan(&h.env, &h.webhook, &h.claim.Username, &h.claim.Branch, &h.claim.ExpiresAt, &h.claim.StartedAt,
-			&h.claim.Purpose, &h.claim.Ticket, &h.claim.TicketURL, &h.claim.WholeEnv, &h.claim.Lane, &svc)
-		if svc != nil {
-			h.claim.Service = &ServiceRef{Name: *svc}
-		}
-		h.claim.Env = h.env
-		h.claim.normalize()
-		return h, err
-	}
-	run := func(kind EventKind, sql string, args ...any) error {
-		rows, err := s.db.Query(ctx, sql+" "+returning, args...)
-		if err != nil {
-			return err
-		}
-		hits, err := pgx.CollectRows(rows, collect)
-		if err != nil {
-			return err
-		}
-		for _, h := range hits {
-			c := h.claim
-			s.emit(h.webhook, Event{Kind: kind, Env: h.env, Actor: c.Username, Claim: &c})
-		}
-		return nil
-	}
-
-	if err := run(EventExpired, `
-		UPDATE claims c SET released_at = c.expires_at, release_reason = 'expired'
-		FROM environments e JOIN groups g ON g.id = e.group_id
-		WHERE e.id = c.environment_id AND c.released_at IS NULL AND c.expires_at <= $1`, now); err != nil {
-		return err
-	}
-	if err := run(EventExpiring, `
-		UPDATE claims c SET reminded_at = $1
-		FROM environments e JOIN groups g ON g.id = e.group_id
-		WHERE e.id = c.environment_id AND c.released_at IS NULL AND c.reminded_at IS NULL
-		  AND c.expires_at > $1 AND c.expires_at <= $2`, now, now.Add(s.policy.ReminderBefore)); err != nil {
-		return err
-	}
-	// Expired claims (above) or MR merges may have freed something people wait for.
-	if err := s.processAllQueues(ctx); err != nil {
-		return err
-	}
-	if s.policy.IndefiniteReminder <= 0 {
-		return nil
-	}
-	return run(EventStillHeld, `
-		UPDATE claims c SET reminded_at = $1
-		FROM environments e JOIN groups g ON g.id = e.group_id
-		WHERE e.id = c.environment_id AND c.released_at IS NULL AND c.expires_at IS NULL
-		  AND COALESCE(c.reminded_at, c.started_at) <= $2`, now, now.Add(-s.policy.IndefiniteReminder))
+	_, err := s.db.Exec(ctx, `
+		UPDATE claims SET released_at = expires_at, release_reason = 'expired'
+		WHERE released_at IS NULL AND expires_at <= $1`, s.Now())
+	return err
 }
 
 func (s *Service) RunSweeper(ctx context.Context, every time.Duration) {
@@ -1483,24 +1154,19 @@ func (s *Service) RunSweeper(ctx context.Context, every time.Duration) {
 var slugRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
 type GroupInput struct {
-	Slug            string  `json:"slug"`
-	Name            string  `json:"name"`
-	TeamsWebhookURL *string `json:"teamsWebhookUrl"`
+	Slug string `json:"slug"`
+	Name string `json:"name"`
 }
 
 func (s *Service) UpsertGroup(ctx context.Context, actor string, in GroupInput) error {
 	if !slugRe.MatchString(in.Slug) || strings.TrimSpace(in.Name) == "" {
 		return errInvalid("slug (huruf kecil, angka, '-') dan name wajib diisi")
 	}
-	if in.TeamsWebhookURL != nil && *in.TeamsWebhookURL != "" && !strings.HasPrefix(*in.TeamsWebhookURL, "https://") {
-		return errInvalid("teamsWebhookUrl harus https://")
-	}
 	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO groups (slug, name, teams_webhook_url) VALUES ($1, $2, COALESCE($3, ''))
-			ON CONFLICT (slug) DO UPDATE SET name = EXCLUDED.name,
-			  teams_webhook_url = COALESCE($3, groups.teams_webhook_url)`,
-			in.Slug, strings.TrimSpace(in.Name), in.TeamsWebhookURL); err != nil {
+			INSERT INTO groups (slug, name) VALUES ($1, $2)
+			ON CONFLICT (slug) DO UPDATE SET name = EXCLUDED.name`,
+			in.Slug, strings.TrimSpace(in.Name)); err != nil {
 			return err
 		}
 		return audit(ctx, tx, actor, "upsert_group", "", in.Slug)
@@ -1574,25 +1240,6 @@ func (s *Service) UpdateEnvironment(ctx context.Context, actor, name string, in 
 }
 
 // ---------------------------------------------------------------- helpers
-
-func (s *Service) emit(webhook string, ev Event) {
-	if s.notifier == nil {
-		return
-	}
-	if webhook == "" {
-		webhook = s.fallback
-	}
-	if webhook == "" {
-		return
-	}
-	go s.notifier.Notify(context.Background(), webhook, ev)
-}
-
-func (s *Service) groupWebhook(ctx context.Context, slug string) string {
-	var url string
-	_ = s.db.QueryRow(ctx, `SELECT teams_webhook_url FROM groups WHERE slug = $1`, slug).Scan(&url)
-	return url
-}
 
 func (s *Service) auditNow(ctx context.Context, actor, action, env, detail string) error {
 	_, err := s.db.Exec(ctx, `INSERT INTO audit_log (actor, action, environment, detail) VALUES ($1, $2, $3, $4)`,

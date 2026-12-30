@@ -6,13 +6,12 @@ import { ago, clock, formatDuration, formatShort, remaining } from '../lib/time'
 import { Avatar } from './Avatar'
 import { Topo, Watermark } from './CardOrnaments'
 import { useChanged } from '../lib/motion'
-import { AlertIcon, BranchIcon, ClockIcon, ExternalIcon, LockIcon, PlusIcon, RocketIcon, ServerIcon, UnlockIcon, UsersIcon } from './icons'
+import { BranchIcon, ClockIcon, ExternalIcon, LockIcon, PlusIcon, ServerIcon, UnlockIcon, UsersIcon } from './icons'
 import { KindBadge } from './KindBadge'
 import { QueueButton } from './QueueButton'
 import { TicketField, TicketLink, hasTicket, ticketOf } from './Ticket'
 import {
   canDeploy,
-  dirtyServices,
   envStatus,
   freeLanes,
   holds,
@@ -60,14 +59,12 @@ export function EnvCard({ env, me, now, onClaim }: Props) {
   const mySession = held.find((x) => x.username.toLowerCase() === me.username.toLowerCase())
   const sExtend = useSessionExtend()
   const sRelease = useSessionRelease()
-  const dirty = claim ? [] : dirtyServices(env)
   const mine = !!claim && holds(claim, me)
   const canManage = !!claim && (mine || me.isAdmin)
   const error = extend.error ?? release.error ?? sExtend.error ?? sRelease.error
   const indefinite = !!claim && claim.expiresAt === null
   const label =
     status === 'mine' && claim && !mine ? 'Timmu' : status === 'mine' && !claim ? 'Service-mu' : undefined
-  const deploy = env.lastDeployment
   const toast = useToast()
   const navigate = useNavigate()
   // The whole card opens the env's detail page, except clicks on its own controls (buttons, links,
@@ -242,47 +239,14 @@ export function EnvCard({ env, me, now, onClaim }: Props) {
         </div>
 
         <div ref={ruleRef} className="ticket-rule -mx-5 mt-4" aria-hidden />
-        <div className="flex min-w-0 items-center gap-2 pt-3 text-xs text-base-content/55">
-          <RocketIcon width={14} height={14} className="shrink-0" />
-          {deploy ? (
-            <Truncate
-              text={`${deploy.ref || deploy.sha.slice(0, 8)} oleh @${deploy.username}, ${ago(deploy.deployedAt, now)}${
-                deploy.status === 'failed' ? ' (gagal)' : ''
-              }${deploy.forced ? ' (force)' : ''}`}
-            >
-              <span className="font-mono text-base-content/75">{deploy.ref || deploy.sha.slice(0, 8)}</span> · @
-              {deploy.username} · {ago(deploy.deployedAt, now)}
-              {deploy.status === 'failed' && <span className="text-error"> · gagal</span>}
-              {deploy.forced && <span className="text-warning"> · force</span>}
-            </Truncate>
+        <p className="flex min-w-0 items-center gap-2 pt-3 text-xs text-base-content/55">
+          <ClockIcon width={14} height={14} className="shrink-0" />
+          {env.queue.length > 0 ? (
+            <Truncate text={`${env.queue.length} antre: @${[...new Set(env.queue.map((q) => q.username))].join(', @')}`} />
           ) : (
-            <span>Belum ada deploy</span>
+            <span>Belum ada antrean</span>
           )}
-        </div>
-        {env.queue.length > 0 && (
-          <p className="mt-1.5 flex min-w-0 items-center gap-2 text-xs text-base-content/55">
-            <ClockIcon width={14} height={14} className="shrink-0" />
-            <Truncate
-              text={`${env.queue.length} antre: @${[...new Set(env.queue.map((q) => q.username))].join(', @')}`}
-            />
-          </p>
-        )}
-        {dirty.length > 0 && (
-          <Link
-            to={`/env/${env.name}#versi`}
-            className="mt-1.5 flex min-w-0 items-center gap-2 text-xs text-warning hover:underline"
-            title={dirty.map((r) => `${r.name}: ${r.deploy.ref}`).join('\n')}
-          >
-            <AlertIcon width={14} height={14} className="shrink-0" />
-            <Truncate
-              text={
-                dirty.length === 1
-                  ? `${dirty[0].name} masih di ${dirty[0].deploy.ref}`
-                  : `${dirty.length} service masih di branch fitur`
-              }
-            />
-          </Link>
-        )}
+        </p>
 
         {error && <p className="mt-3 text-sm text-error">{error.message}</p>}
 

@@ -1,5 +1,5 @@
 // Package patok holds the domain logic: who holds which environment, until when,
-// and whether a CI deployment is allowed to proceed.
+// and who is waiting for it.
 package patok
 
 import (
@@ -10,12 +10,9 @@ import (
 )
 
 type Group struct {
-	ID         int    `json:"id"`
-	Slug       string `json:"slug"`
-	Name       string `json:"name"`
-	HasWebhook bool   `json:"hasWebhook"`
-	// The webhook URL embeds a secret signature, so it is never sent to the browser.
-	TeamsWebhookURL string `json:"-"`
+	ID   int    `json:"id"`
+	Slug string `json:"slug"`
+	Name string `json:"name"`
 }
 
 // ServiceRef is the service a claim is about: a GitLab project deployed into the env.
@@ -89,18 +86,6 @@ type Claim struct {
 	TransferredTo   string `json:"transferredTo,omitempty"`
 }
 
-type Deployment struct {
-	ID          int64     `json:"id"`
-	Username    string    `json:"username"`
-	Ref         string    `json:"ref"`
-	SHA         string    `json:"sha"`
-	Project     string    `json:"project"`
-	PipelineURL string    `json:"pipelineUrl"`
-	Status      string    `json:"status"`
-	Forced      bool      `json:"forced"`
-	DeployedAt  time.Time `json:"deployedAt"`
-}
-
 type Environment struct {
 	ID          int    `json:"id"`
 	Name        string `json:"name"`
@@ -111,31 +96,13 @@ type Environment struct {
 	Description string `json:"description"`
 	Active      bool   `json:"active"`
 	// Open claims: at most one whole-env claim, or any number of claims on different services.
-	Claims         []Claim     `json:"claims"`
-	LastDeployment *Deployment `json:"lastDeployment"`
-	// Running is what each service in the env is running: its last successful deploy.
-	Running []Running `json:"running"`
+	Claims []Claim `json:"claims"`
 	// Queue lists the people waiting for something held in this env, oldest first.
 	Queue []QueueEntry `json:"queue"`
 }
 
-// Running is the version of one service (GitLab project) deployed in an env.
-type Running struct {
-	Service *ServiceRef `json:"service"` // nil when the project is not a registered service
-	Project string      `json:"project"`
-	Name    string      `json:"name"`
-	Kind    string      `json:"kind"`
-	Deploy  Deployment  `json:"deploy"`
-	// FeatureBranch: the ref is not a base branch (main, develop, ...) or a release tag.
-	FeatureBranch bool `json:"featureBranch"`
-	// Dirty: still on a feature branch while nobody holds the service any more, so the next
-	// person gets someone else's leftover code.
-	Dirty bool `json:"dirty"`
-}
-
 type History struct {
-	Claims      []Claim      `json:"claims"`
-	Deployments []Deployment `json:"deployments"`
+	Claims []Claim `json:"claims"`
 }
 
 // Error is a domain error that maps directly onto an HTTP response.

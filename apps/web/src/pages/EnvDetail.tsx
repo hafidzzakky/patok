@@ -6,17 +6,15 @@ import {
   useHistory,
   useLeaveQueue,
   useRelease,
-  useServices,
   useSessionExtend,
   useSessionMembers,
   useSessionRelease,
 } from '../api/queries'
-import type { Claim, Deployment, Environment, History, Me, Running } from '../api/types'
+import type { Claim, Environment, History, Me } from '../api/types'
 import { Avatar } from '../components/Avatar'
 import { Topo, Watermark } from '../components/CardOrnaments'
 import { ClaimDialog } from '../components/ClaimDialog'
 import {
-  AlertCircleIcon,
   ArrowLeftIcon,
   BranchIcon,
   ClockIcon,
@@ -25,18 +23,15 @@ import {
   InfinityIcon,
   LockIcon,
   PlusIcon,
-  RocketIcon,
   UnlockIcon,
   UsersIcon,
   ServerIcon,
-  LayersIcon,
   XIcon,
   HandoffIcon,
 } from '../components/icons'
 import { KindBadge } from '../components/KindBadge'
 import { QueueButton } from '../components/QueueButton'
 import { TicketField, hasTicket, ticketInfo, ticketOf } from '../components/Ticket'
-import { Segmented } from '../components/Segmented'
 import { TransferDialog } from '../components/TransferDialog'
 import {
   canDeploy,
@@ -94,9 +89,7 @@ export function EnvDetail({ me }: { me: Me }) {
 
       <Hero env={e} me={me} now={now} onClaim={() => setClaiming(e)} />
 
-      <Stats history={history.data} now={now} />
-
-      <Versions env={e} now={now} />
+      <Stats env={e} history={history.data} now={now} />
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
         <Activity history={history.data} loading={history.isPending} now={now} />
@@ -461,7 +454,7 @@ function HeroActions({ env, canManage, mine, onClaim, me }: { env: Environment; 
       )}
       {claim && !canManage && !canDeploy(claim, me) && (
         <p className="rounded-field bg-base-content/5 px-3 py-2.5 text-sm text-base-content/65">
-          Pipeline akan menolak deploy-mu ke env ini sampai @{claim.username} melepasnya. Antre untuk dikabari di Teams saat kosong.
+          Env ini sedang dipakai @{claim.username}; jangan deploy ke sini sampai dilepas. Antre supaya urutanmu tercatat.
         </p>
       )}
       {env.url && (
@@ -486,172 +479,17 @@ function HeroActions({ env, canManage, mine, onClaim, me }: { env: Environment; 
  * What runs where: per service, the last successful deploy into this env, and whether someone
  * holds it. FE devs check here that the BE services they depend on run the branch they expect.
  */
-function Versions({ env, now }: { env: Environment; now: number }) {
-  const services = useServices(env.group)
-  const whole = wholeClaim(env)
-  const deployed = new Set(env.running.map((r) => r.project))
-  const idle = (services.data ?? []).filter((s) => !deployed.has(s.project))
-  const dirty = env.running.filter((r) => r.dirty).length
-  const holderOf = (project: string) =>
-    whole ?? env.claims.find((c) => !c.wholeEnv && c.service?.project === project) ?? null
-
-  if (env.running.length === 0 && idle.length === 0) return null
-
-  return (
-    <section
-      id="versi"
-      aria-labelledby="versi-h"
-      className="enter surface scroll-mt-24 overflow-hidden"
-      style={{ '--i': 4 } as CSSProperties}
-    >
-      <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2 px-5 pt-5 pb-3 sm:px-6">
-        <div className="min-w-0">
-          <h2 id="versi-h" className="flex items-center gap-2 text-base font-semibold">
-            <LayersIcon width={17} height={17} /> Versi yang jalan
-          </h2>
-          <p className="mt-0.5 text-sm text-base-content/55">
-            Deploy sukses terakhir per service. Cek di sini sebelum testing yang bergantung pada service lain.
-          </p>
-        </div>
-        {dirty > 0 && (
-          <p className="flex items-center gap-1.5 text-sm text-warning">
-            <AlertCircleIcon width={15} height={15} />
-            {dirty} service masih di branch fitur tanpa pemegang
-          </p>
-        )}
-      </div>
-
-      <div
-        role="table"
-        aria-labelledby="versi-h"
-        className="border-t border-base-content/8 text-sm [--cols:minmax(0,1.1fr)_minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,1.1fr)]"
-      >
-        <div
-          role="row"
-          className="hidden grid-cols-[var(--cols)] gap-4 bg-base-content/[0.025] px-6 py-2 text-[13px] text-base-content/55 md:grid"
-        >
-          <span role="columnheader">Service</span>
-          <span role="columnheader">Branch · commit</span>
-          <span role="columnheader">Deploy</span>
-          <span role="columnheader">Status</span>
-        </div>
-        <ul className="divide-y divide-base-content/8">
-          {env.running.map((r) => (
-            <VersionRow key={r.project} run={r} holder={holderOf(r.project)} now={now} />
-          ))}
-          {idle.map((sv) => (
-            <li
-              key={sv.id}
-              role="row"
-              className="grid grid-cols-1 gap-1 px-5 py-3 text-base-content/50 sm:px-6 md:grid-cols-[var(--cols)] md:items-center md:gap-4"
-            >
-              <span role="cell" className="min-w-0">
-                <span className="flex min-w-0 items-center gap-1.5">
-                  <Truncate text={sv.name} className="font-medium text-base-content/70" />
-                  <KindBadge kind={sv.kind} />
-                </span>
-                <Truncate text={sv.project} className="font-mono text-xs" />
-              </span>
-              <span role="cell" className="md:col-span-2">
-                Belum pernah di-deploy ke {env.name}
-              </span>
-              <span role="cell">{holderOf(sv.project) ? <Holder claim={holderOf(sv.project)!} /> : '—'}</span>
-            </li>
-          ))}
-        </ul>
-      </div>
-    </section>
-  )
-}
-
-function Holder({ claim }: { claim: Claim }) {
-  return (
-    <span className="flex min-w-0 items-center gap-1.5">
-      <Avatar username={claim.username} size="xs" />
-      <Truncate text={`@${claim.username}${claim.wholeEnv ? ' · seluruh env' : ''}`} className="text-base-content/80" />
-    </span>
-  )
-}
-
-function VersionRow({ run: r, holder, now }: { run: Running; holder: Claim | null; now: number }) {
-  const d = r.deploy
-  const sha = d.sha.slice(0, 8)
-  return (
-    <li
-      role="row"
-      className={`grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-1 px-5 py-3 sm:px-6 md:grid-cols-[var(--cols)] md:items-center md:gap-4 ${
-        r.dirty ? 'bg-warning/[0.06]' : ''
-      }`}
-    >
-      <span role="cell" className="min-w-0">
-        <span className="flex min-w-0 items-center gap-1.5">
-          <Truncate text={r.name} className="font-medium" />
-          <KindBadge kind={r.kind} />
-        </span>
-        <Truncate text={r.project} className="font-mono text-xs text-base-content/50" />
-      </span>
-      <span role="cell" className="col-start-1 flex min-w-0 items-center gap-1.5 md:col-start-auto">
-        <BranchIcon width={13} height={13} className={`shrink-0 ${r.featureBranch ? 'text-info' : 'text-base-content/40'}`} />
-        <Truncate text={d.ref || '—'} className="font-mono text-[13px]" />
-        {sha &&
-          (d.pipelineUrl ? (
-            <a
-              href={d.pipelineUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="shrink-0 font-mono text-xs text-base-content/45 hover:text-primary hover:underline"
-              title="Buka pipeline"
-            >
-              {sha}
-            </a>
-          ) : (
-            <span className="shrink-0 font-mono text-xs text-base-content/45">{sha}</span>
-          ))}
-      </span>
-      <span role="cell" className="col-start-1 min-w-0 text-xs text-base-content/55 md:col-start-auto md:text-sm">
-        <Truncate text={`@${d.username} · ${ago(d.deployedAt, now)}${d.forced ? ' · force' : ''}`} />
-      </span>
-      <span role="cell" className="col-start-2 row-span-3 row-start-1 min-w-0 self-center md:col-start-auto md:row-span-1 md:row-start-auto">
-        {holder ? (
-          <Holder claim={holder} />
-        ) : r.dirty ? (
-          <span
-            className="flex items-center gap-1.5 text-warning"
-            title="Claim-nya sudah selesai, tapi service ini belum di-deploy ulang dari branch utama."
-          >
-            <AlertCircleIcon width={14} height={14} className="shrink-0" />
-            <Truncate text="Belum dikembalikan" />
-          </span>
-        ) : (
-          <span className="flex items-center gap-1.5 text-base-content/55">
-            <span className="size-1.5 shrink-0 rounded-full bg-success" aria-hidden />
-            Bebas
-          </span>
-        )}
-      </span>
-    </li>
-  )
-}
-
-// ---------------------------------------------------------------- stats
-
-function Stats({ history, now }: { history?: History; now: number }) {
-  const deploys = history?.deployments ?? []
+function Stats({ env, history, now }: { env: Environment; history?: History; now: number }) {
   const claims = history?.claims ?? []
-  const failed = deploys.filter((d) => d.status === 'failed').length
-  const last = deploys[0]
-  const capped = deploys.length >= 50 || claims.length >= 50
+  const last = claims[0]
+  const people = new Set(claims.map((c) => c.username.toLowerCase())).size
+  const capped = claims.length >= 50
 
   const tiles: { label: string; value: ReactNode; hint: string; tone?: string }[] = [
-    { label: 'Deploy', value: <Count n={deploys.length} />, hint: capped ? '50 terakhir' : 'tercatat' },
-    {
-      label: 'Gagal',
-      value: <Count n={failed} />,
-      hint: deploys.length ? `${Math.round((failed / deploys.length) * 100)}% dari deploy` : 'belum ada deploy',
-      tone: failed ? 'text-error' : undefined,
-    },
-    { label: 'Deploy terakhir', value: last ? ago(last.deployedAt, now) : '—', hint: last ? `oleh @${last.username}` : 'belum ada' },
-    { label: 'Di-claim', value: <Count n={claims.length} />, hint: 'kali' },
+    { label: 'Di-claim', value: <Count n={claims.length} />, hint: capped ? '50 terakhir' : 'kali' },
+    { label: 'Pemakai', value: <Count n={people} />, hint: 'orang berbeda' },
+    { label: 'Claim terakhir', value: last ? ago(last.startedAt, now) : '—', hint: last ? `oleh @${last.username}` : 'belum ada' },
+    { label: 'Antrean', value: <Count n={env.queue.length} />, hint: env.queue.length ? 'orang menunggu' : 'tidak ada' },
   ]
 
   return (
@@ -685,48 +523,13 @@ const TONE: Record<Tone, string> = {
 interface Event {
   key: string
   at: string
-  kind: 'deploy' | 'claim'
+  kind: 'claim'
   tone: Tone
   icon: ReactNode
   title: ReactNode
   titleText: string
   meta: ReactNode
   metaText: string
-}
-
-function deployEvent(d: Deployment): Event {
-  const failed = d.status === 'failed'
-  const sha = d.sha.slice(0, 8)
-  return {
-    key: `d${d.id}`,
-    at: d.deployedAt,
-    kind: 'deploy',
-    tone: failed ? 'error' : 'success',
-    icon: failed ? <AlertCircleIcon width={16} height={16} /> : <RocketIcon width={16} height={16} />,
-    title: (
-      <>
-        <b className="font-medium">@{d.username}</b> {failed ? 'gagal deploy' : 'deploy'}{' '}
-        <span className="font-mono text-[13px]">{d.ref || sha}</span>
-        {d.forced && <span className="ml-1.5 rounded bg-warning/15 px-1.5 py-0.5 text-[11px] font-medium text-warning">force</span>}
-      </>
-    ),
-    titleText: `@${d.username} ${failed ? 'gagal deploy' : 'deploy'} ${d.ref || sha}${d.forced ? ' (force)' : ''}`,
-    meta: (
-      <>
-        {d.project && <span className="font-mono">{d.project}</span>}
-        {d.project && sha && ' · '}
-        {sha &&
-          (d.pipelineUrl ? (
-            <a className="font-mono text-primary hover:underline" href={d.pipelineUrl} target="_blank" rel="noreferrer">
-              {sha}
-            </a>
-          ) : (
-            <span className="font-mono">{sha}</span>
-          ))}
-      </>
-    ),
-    metaText: [d.project, sha].filter(Boolean).join(' · '),
-  }
 }
 
 function claimEvents(c: Claim): Event[] {
@@ -811,15 +614,13 @@ function claimEvents(c: Claim): Event[] {
   return out
 }
 
-type Filter = 'all' | 'deploy' | 'claim'
 
 function Activity({ history, loading, now }: { history?: History; loading: boolean; now: number }) {
-  const [filter, setFilter] = useState<Filter>('all')
 
   const groups = useMemo(() => {
     if (!history) return []
-    const events = [...history.deployments.map(deployEvent), ...history.claims.flatMap(claimEvents)]
-      .filter((e) => filter === 'all' || e.kind === filter)
+    const events = history.claims
+      .flatMap(claimEvents)
       .sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime())
     const out: { day: string; events: Event[] }[] = []
     for (const e of events) {
@@ -828,7 +629,7 @@ function Activity({ history, loading, now }: { history?: History; loading: boole
       out.at(-1)!.events.push(e)
     }
     return out
-  }, [history, filter, now])
+  }, [history, now])
 
   return (
     // On large screens the side panels set the row height: `contain: size` keeps this card's own
@@ -843,16 +644,6 @@ function Activity({ history, loading, now }: { history?: History; loading: boole
         <h2 id="activity-h" className="text-lg font-semibold">
           Aktivitas
         </h2>
-        <Segmented
-          label="Filter aktivitas"
-          value={filter}
-          onChange={setFilter}
-          options={[
-            { value: 'all', label: 'Semua' },
-            { value: 'deploy', label: 'Deploy' },
-            { value: 'claim', label: 'Claim' },
-          ]}
-        />
       </div>
 
       {loading ? (
@@ -863,10 +654,10 @@ function Activity({ history, loading, now }: { history?: History; loading: boole
         </div>
       ) : groups.length === 0 ? (
         <p className="mt-6 rounded-field border border-dashed border-base-content/15 p-8 text-center text-sm text-base-content/55">
-          {filter === 'deploy' ? 'Belum ada deploy tercatat.' : filter === 'claim' ? 'Belum pernah di-claim.' : 'Belum ada aktivitas.'}
+          Belum pernah di-claim.
         </p>
       ) : (
-        <div key={filter} className="swap-in scroll-list -mx-2 mt-3 min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-2 pb-6">
+        <div className="scroll-list -mx-2 mt-3 min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-2 pb-6">
           {groups.map((g) => (
             <div key={g.day}>
               <h3 className="sticky top-0 z-10 -mx-2 mb-0.5 bg-base-100/90 px-2 py-1.5 text-xs font-medium text-base-content/50 backdrop-blur">
@@ -975,7 +766,7 @@ function InfoPanel({ env }: { env: Environment }) {
   )
 }
 
-/** Who is waiting for what here; the first in line for each service is told in Teams when it frees up. */
+/** Who is waiting for what here, oldest first. */
 function QueuePanel({ env, me, now }: { env: Environment; me: Me; now: number }) {
   const leave = useLeaveQueue()
   const toast = useToast()
@@ -987,7 +778,7 @@ function QueuePanel({ env, me, now }: { env: Environment; me: Me; now: number })
         <span className="font-normal text-base-content/50">{env.queue.length}</span>
       </h2>
       <p className="mt-1 text-sm text-base-content/55">
-        Saat kosong, yang pertama dikabari di Teams dan punya giliran 15 menit sebelum yang berikutnya dikabari.
+        Urutan menunggu. Antrean tidak memesan: saat kosong, siapa pun yang lebih dulu claim mendapatkannya.
       </p>
       <ul className="mt-3 space-y-2.5">
         {env.queue.map((q) => {

@@ -14,7 +14,7 @@ export function myEntry(env: Environment, me: User, lane?: 'fe' | 'be') {
 
 /**
  * "Antre" for something someone else holds; once queued it shows your place and cancels on click.
- * When it frees up, the first in line is told in Teams.
+ * Patok shows the order; whoever claims first once it is free gets it.
  */
 export function QueueButton({
   env,
@@ -40,7 +40,7 @@ export function QueueButton({
       type="button"
       className={className}
       disabled={busy}
-      title={entry ? 'Klik untuk keluar dari antrean' : 'Kamu dikabari di Teams saat kosong'}
+      title={entry ? 'Klik untuk keluar dari antrean' : 'Masuk antrean; cek Patok untuk urutanmu'}
       onClick={(e) => {
         e.preventDefault()
         e.stopPropagation()
@@ -50,7 +50,7 @@ export function QueueButton({
           join.mutate(
             lane ? { name: env.name, lane } : { name: env.name, wholeEnv: true },
             {
-              onSuccess: (q) => toast(`Kamu antrean #${q.position} untuk ${label}. Dikabari di Teams saat kosong.`),
+              onSuccess: (q) => toast(`Kamu antrean #${q.position} untuk ${label}`),
               onError: (err) => toast(err.message, 'error'),
             },
           )
